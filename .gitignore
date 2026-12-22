@@ -1,0 +1,17 @@
+.env
+runtime/.env
+runtime/models/
+runtime/bin/
+runtime/tmp/
+node_modules/
+plugin/node_modules/
+plugin/dist/
+*.log
+.DS_Store
+
+# Third-party After Effects templates: not published (check their licence first)
+runtime/presets/hero/*.mogrt
+runtime/presets/hero/*.mp4
+runtime/presets/base/*.mogrt
+runtime/presets/base/*.mp4
+runtime/presets_backup/

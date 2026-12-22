@@ -1,0 +1,365 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DarijaCap — Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas-obsidian': '#090A0E',
+        'surface-card': '#12141B',
+        'surface-track': '#141720',
+        'surface-well': '#0E1016',
+        'border-subtle': '#1F2330',
+        'on-surface': '#F5F7FA',
+        'on-surface-muted': '#8A90A2',
+        'cobalt-blue': '#2F7CF6',
+        'cobalt-deep': '#1D63D8',
+        'cobalt-light': '#5B9BFF',
+        'tangerine': '#FF7A1A',
+        'tangerine-light': '#FFA94D',
+        'tangerine-tint': '#2B1608',
+        'status-ready': '#22C55E',
+        'pure-white': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'preview': '16px',
+        'card': '20px',
+        'pill': '999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'panel-pad': '16px',
+      },
+      fontFamily: {
+        'title': ['"Inter"', 'sans-serif'],
+        'control': ['"Inter"', 'sans-serif'],
+        'caption': ['"Noto Sans Arabic"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'brand-title': ['15px', { lineHeight: '20px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'card-title': ['13px', { lineHeight: '18px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'control-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'control-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'caption-bilingual': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'micro-label': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'timecode-mono': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'tactile': '150ms',
+      },
+      transitionDelay: {
+        'tactile': '0ms',
+      },
+      transitionTimingFunction: {
+        'tactile': 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+Arabic:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <style>
+    .obsidian-wash {
+      background-image: radial-gradient(ellipse 90% 220px at 50% -20px, rgba(47, 124, 246, 0.22) 0%, rgba(9, 10, 14, 0) 75%);
+      background-repeat: no-repeat;
+    }
+    .sculpted-card {
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.09), 0 10px 28px -12px rgba(0, 0, 0, 0.65);
+    }
+    .sculpted-track {
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5);
+    }
+    .cobalt-pill {
+      background-color: #1D63D8;
+      background-image: linear-gradient(180deg, #5B9BFF 0%, #2F7CF6 100%);
+      box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.28), 0 4px 14px -2px rgba(47, 124, 246, 0.45);
+    }
+    .cobalt-cta {
+      background-color: #1D63D8;
+      background-image: linear-gradient(180deg, #5B9BFF 0%, #2F7CF6 100%);
+      box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.3), 0 10px 26px -4px rgba(47, 124, 246, 0.45);
+    }
+    .bilingual-line {
+      unicode-bidi: plaintext;
+    }
+  </style>
+</head>
+<body class="bg-canvas-obsidian text-on-surface font-control antialiased selection:bg-cobalt-blue/30">
+  <div class="w-[380px] mx-auto min-h-[884px] bg-canvas-obsidian obsidian-wash flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top Header & Floating Pill Switcher (Identical Shell) -->
+    <header class="px-panel-pad pt-4 pb-2 flex flex-col gap-gutter-md shrink-0">
+      <div class="flex items-center justify-between">
+        <!-- Minimal Geometric Vector Wordmark -->
+        <div class="flex items-center gap-2" aria-label="DarijaCap">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="2" y="3" width="16" height="14" rx="4.5" stroke="#5B9BFF" stroke-width="1.5"></rect>
+            <path d="M5.5 8H14.5" stroke="#F5F7FA" stroke-width="1.5" stroke-linecap="round"></path>
+            <path d="M5.5 12H10" stroke="#F5F7FA" stroke-width="1.5" stroke-linecap="round"></path>
+            <path d="M12.5 12H14.5" stroke="#FF7A1A" stroke-width="1.5" stroke-linecap="round"></path>
+          </svg>
+          <span data-design-text-token="brand-title" class="font-title text-brand-title text-on-surface">DarijaCap</span>
+        </div>
+
+        <!-- Subtle Circular Settings Button -->
+        <button type="button" aria-label="Plugin settings" class="w-8 h-8 rounded-pill bg-surface-card sculpted-card text-on-surface-muted hover:text-on-surface transition-colors duration-tactile ease-tactile flex items-center justify-center">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Centered Floating Pill Segmented Control -->
+      <div class="flex justify-center">
+        <div role="tablist" aria-label="Panel view" class="inline-grid grid-cols-2 bg-surface-track sculpted-track rounded-pill p-1 gap-1 w-52">
+          <a href="../setup-tactile/SetupTactile.html" role="tab" aria-selected="false" class="rounded-pill py-1.5 text-center font-control text-control-sm text-on-surface-muted hover:text-on-surface transition-colors duration-tactile ease-tactile">
+            <span data-design-text-token="control-sm">Setup</span>
+          </a>
+          <a href="StudioTactile.html" role="tab" aria-selected="true" class="cobalt-pill rounded-pill py-1.5 text-center font-control text-control-sm text-canvas-obsidian font-semibold transition-all duration-tactile ease-tactile">
+            <span data-design-text-token="control-sm">Studio</span>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Studio Content -->
+    <main class="flex-1 px-panel-pad py-3 flex flex-col gap-gutter-lg">
+
+      <!-- 1. Captions Scrollable Card List -->
+      <section class="flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between px-1">
+          <h2 data-design-text-token="card-title" class="font-title text-card-title text-on-surface">Captions</h2>
+          <span data-design-text-token="micro-label" class="font-label text-micro-label text-on-surface-muted">3 segments</span>
+        </div>
+
+        <div class="flex flex-col gap-gutter-sm">
+          <!-- Card 1 -->
+          <div class="bg-surface-card sculpted-card rounded-card p-3.5 flex items-start justify-between gap-3">
+            <div class="flex flex-col gap-1 flex-1 min-w-0">
+              <span data-design-text-token="timecode-mono" class="font-mono text-timecode-mono text-on-surface-muted tabular-nums">00:01.30</span>
+              <p contenteditable="true" dir="auto" data-design-text-token="caption-bilingual" class="bilingual-line font-caption text-caption-bilingual text-on-surface focus:outline-none">Le motif de consultation ديال le patient</p>
+            </div>
+            <button type="button" class="diamond-toggle w-7 h-7 rounded-pill bg-surface-well border border-border-subtle text-on-surface-muted hover:text-tangerine-light flex items-center justify-center shrink-0 mt-0.5 transition-colors duration-tactile ease-tactile" aria-label="Toggle Hero FX">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3 20 12 12 21 4 12 12 3Z"></path>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Card 2 -->
+          <div class="bg-surface-card sculpted-card rounded-card p-3.5 flex items-start justify-between gap-3">
+            <div class="flex flex-col gap-1 flex-1 min-w-0">
+              <span data-design-text-token="timecode-mono" class="font-mono text-timecode-mono text-on-surface-muted tabular-nums">00:03.45</span>
+              <p dir="rtl" data-design-text-token="caption-bilingual" class="font-caption text-caption-bilingual text-on-surface flex flex-wrap items-center gap-1.5">
+                <span contenteditable="true" class="focus:outline-none">هو غياب</span>
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-pill bg-tangerine-tint border border-tangerine/40 text-tangerine-light font-caption text-control-sm font-semibold">
+                  أسنان أمامية
+                </span>
+              </p>
+            </div>
+            <button type="button" class="diamond-toggle w-7 h-7 rounded-pill bg-tangerine-tint border border-tangerine/50 text-tangerine-light flex items-center justify-center shrink-0 mt-0.5 transition-colors duration-tactile ease-tactile" aria-label="Hero FX active">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3 20 12 12 21 4 12 12 3Z"></path>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Card 3 -->
+          <div class="bg-surface-card sculpted-card rounded-card p-3.5 flex items-start justify-between gap-3">
+            <div class="flex flex-col gap-1 flex-1 min-w-0">
+              <span data-design-text-token="timecode-mono" class="font-mono text-timecode-mono text-on-surface-muted tabular-nums">00:06.10</span>
+              <p dir="rtl" data-design-text-token="caption-bilingual" class="font-caption text-caption-bilingual text-on-surface flex flex-wrap items-center gap-1.5">
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-pill bg-tangerine-tint border border-tangerine/40 text-tangerine-light font-caption text-control-sm font-semibold">
+                  مشكل كبير
+                </span>
+                <span contenteditable="true" class="focus:outline-none">في جمالية الابتسامة</span>
+              </p>
+            </div>
+            <button type="button" class="diamond-toggle w-7 h-7 rounded-pill bg-tangerine-tint border border-tangerine/50 text-tangerine-light flex items-center justify-center shrink-0 mt-0.5 transition-colors duration-tactile ease-tactile" aria-label="Hero FX active">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3 20 12 12 21 4 12 12 3Z"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Caption Styles -->
+      <section class="flex flex-col gap-gutter-md">
+        <h2 data-design-text-token="card-title" class="font-title text-card-title text-on-surface px-1">Caption Styles</h2>
+
+        <!-- Row 1: Base Motion -->
+        <div class="flex flex-col gap-1.5">
+          <span data-design-text-token="micro-label" class="font-label text-micro-label text-on-surface-muted px-1">Base Motion</span>
+          <div class="grid grid-cols-3 gap-gutter-sm">
+            <!-- Clean Pop (Active) -->
+            <button type="button" data-style-group="base" class="bg-surface-card rounded-preview p-1.5 border border-cobalt-light flex flex-col gap-1.5 text-center transition-colors duration-tactile ease-tactile">
+              <div class="w-full aspect-video bg-surface-well rounded-sm flex items-center justify-center">
+                <span class="font-title text-control-sm font-bold text-pure-white">Clean</span>
+              </div>
+              <span data-design-text-token="micro-label" class="font-label text-micro-label text-on-surface">Clean Pop</span>
+            </button>
+
+            <!-- Soft Box -->
+            <button type="button" data-style-group="base" class="bg-surface-card rounded-preview p-1.5 border border-border-subtle hover:border-on-surface-muted/40 flex flex-col gap-1.5 text-center transition-colors duration-tactile ease-tactile">
+              <div class="w-full aspect-video bg-surface-well rounded-sm flex items-center justify-center">
+                <span class="px-2 py-0.5 rounded-pill bg-cobalt-deep text-pure-white font-label text-micro-label font-semibold">Box</span>
+              </div>
+              <span data-design-text-token="micro-label" class="font-label text-micro-label text-on-surface-muted">Soft Box</span>
+            </button>
+
+            <!-- Minimal -->
+            <button type="button" data-style-group="base" class="bg-surface-card rounded-preview p-1.5 border border-border-subtle hover:border-on-surface-muted/40 flex flex-col gap-1.5 text-center transition-colors duration-tactile ease-tactile">
+              <div class="w-full aspect-video bg-surface-well rounded-sm flex items-end justify-center pb-2">
+                <span class="font-control text-micro-label text-on-surface/90">Minimal</span>
+              </div>
+              <span data-design-text-token="micro-label" class="font-label text-micro-label text-on-surface-muted">Minimal</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Row 2: Hero FX -->
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center gap-1.5 px-1">
+            <span class="w-1.5 h-1.5 rounded-pill bg-tangerine inline-block" aria-hidden="true"></span>
+            <span data-design-text-token="micro-label" class="font-label text-micro-label text-tangerine-light">Hero FX</span>
+          </div>
+          <div class="grid grid-cols-3 gap-gutter-sm">
+            <!-- Impact Zoom (Active) -->
+            <button type="button" data-style-group="hero" class="bg-surface-card rounded-preview p-1.5 border border-tangerine flex flex-col gap-1.5 text-center transition-colors duration-tactile ease-tactile">
+              <div class="w-full aspect-video bg-surface-well rounded-sm flex items-center justify-center">
+                <span class="font-title text-control-md font-bold text-tangerine-light tracking-tight">ZOOM</span>
+              </div>
+              <span data-design-text-token="micro-label" class="font-label text-micro-label text-tangerine-light">Impact Zoom</span>
+            </button>
+
+            <!-- Kinetic Depth -->
+            <button type="button" data-style-group="hero" class="bg-surface-card rounded-preview p-1.5 border border-border-subtle hover:border-on-surface-muted/40 flex flex-col gap-1.5 text-center transition-colors duration-tactile ease-tactile">
+              <div class="w-full aspect-video bg-surface-well rounded-sm flex items-center justify-center">
+                <span class="font-title text-control-sm font-bold text-tangerine">Depth</span>
+              </div>
+              <span data-design-text-token="micro-label" class="font-label text-micro-label text-on-surface-muted">Kinetic Depth</span>
+            </button>
+
+            <!-- Flash Slam -->
+            <button type="button" data-style-group="hero" class="bg-surface-card rounded-preview p-1.5 border border-border-subtle hover:border-on-surface-muted/40 flex flex-col gap-1.5 text-center transition-colors duration-tactile ease-tactile">
+              <div class="w-full aspect-video bg-surface-well rounded-sm flex items-center justify-center">
+                <span class="font-title text-control-sm font-bold italic text-tangerine-light">SLAM</span>
+              </div>
+              <span data-design-text-token="micro-label" class="font-label text-micro-label text-on-surface-muted">Flash Slam</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Palette & Position -->
+      <section class="bg-surface-card sculpted-card rounded-card p-panel-pad flex flex-col gap-gutter-md">
+        <h2 data-design-text-token="card-title" class="font-title text-card-title text-on-surface">Palette &amp; Position</h2>
+
+        <div class="flex items-center justify-between gap-3">
+          <!-- 3 Refined Circular Color Dots -->
+          <div class="flex items-center gap-3 shrink-0">
+            <button type="button" class="flex items-center gap-1.5" aria-label="Text color white">
+              <span class="w-4 h-4 rounded-pill bg-pure-white ring-2 ring-border-subtle inline-block"></span>
+              <span data-design-text-token="micro-label" class="font-label text-micro-label text-on-surface-muted">Text</span>
+            </button>
+            <button type="button" class="flex items-center gap-1.5" aria-label="Highlight color blue">
+              <span class="w-4 h-4 rounded-pill bg-cobalt-blue ring-2 ring-border-subtle inline-block"></span>
+              <span data-design-text-token="micro-label" class="font-label text-micro-label text-on-surface-muted">Highlight</span>
+            </button>
+            <button type="button" class="flex items-center gap-1.5" aria-label="Hero color orange">
+              <span class="w-4 h-4 rounded-pill bg-tangerine ring-2 ring-border-subtle inline-block"></span>
+              <span data-design-text-token="micro-label" class="font-label text-micro-label text-on-surface-muted">Hero</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Thin Minimalist Position Slider -->
+        <div class="flex items-center gap-3">
+          <label for="pos-slider" data-design-text-token="micro-label" class="font-label text-micro-label text-on-surface-muted shrink-0">Position</label>
+          <input id="pos-slider" type="range" min="10" max="90" value="72" class="flex-1 h-1 bg-surface-well rounded-pill appearance-none accent-cobalt-blue cursor-pointer">
+          <span id="pos-readout" data-design-text-token="timecode-mono" class="font-mono text-timecode-mono text-on-surface tabular-nums w-8 text-right">72%</span>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Floating Bottom Action Bar -->
+    <footer class="sticky bottom-0 z-10 bg-canvas-obsidian px-panel-pad pt-2 pb-4 flex items-center gap-gutter-sm">
+      <button type="button" class="h-11 px-4 rounded-pill bg-surface-card sculpted-card text-on-surface hover:text-pure-white font-control text-control-sm font-medium flex items-center justify-center gap-1.5 shrink-0 transition-colors duration-tactile ease-tactile">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        <span data-design-text-token="control-sm">SRT</span>
+      </button>
+
+      <button type="button" class="cobalt-cta flex-1 h-11 rounded-pill font-control text-control-md text-canvas-obsidian font-semibold flex items-center justify-center hover:brightness-110 active:scale-[0.99] transition-all duration-tactile ease-tactile">
+        <span data-design-text-token="control-md">Apply to Timeline</span>
+      </button>
+    </footer>
+
+  </div>
+
+  <script>
+    // Style preset card selection
+    document.querySelectorAll('[data-style-group]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const group = card.dataset.styleGroup;
+        const activeBorder = group === 'hero' ? 'border-tangerine' : 'border-cobalt-light';
+        const activeLabel = group === 'hero' ? 'text-tangerine-light' : 'text-on-surface';
+
+        document.querySelectorAll(`[data-style-group="${group}"]`).forEach((sibling) => {
+          const isSelected = sibling === card;
+          sibling.classList.remove('border-cobalt-light', 'border-tangerine', 'border-border-subtle');
+          sibling.classList.add(isSelected ? activeBorder : 'border-border-subtle');
+          const label = sibling.querySelector('span[data-design-text-token="micro-label"]');
+          if (label) {
+            label.classList.remove('text-on-surface', 'text-tangerine-light', 'text-on-surface-muted');
+            label.classList.add(isSelected ? activeLabel : 'text-on-surface-muted');
+          }
+        });
+      });
+    });
+
+    // Position slider readout
+    const slider = document.getElementById('pos-slider');
+    const readout = document.getElementById('pos-readout');
+    slider.addEventListener('input', () => {
+      readout.textContent = `${slider.value}%`;
+    });
+
+    // Diamond Hero FX toggle
+    document.querySelectorAll('.diamond-toggle').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const isActive = btn.classList.contains('bg-tangerine-tint');
+        const svg = btn.querySelector('svg');
+        if (isActive) {
+          btn.className = 'diamond-toggle w-7 h-7 rounded-pill bg-surface-well border border-border-subtle text-on-surface-muted hover:text-tangerine-light flex items-center justify-center shrink-0 mt-0.5 transition-colors duration-tactile ease-tactile';
+          svg.setAttribute('fill', 'none');
+        } else {
+          btn.className = 'diamond-toggle w-7 h-7 rounded-pill bg-tangerine-tint border border-tangerine/50 text-tangerine-light flex items-center justify-center shrink-0 mt-0.5 transition-colors duration-tactile ease-tactile';
+          svg.setAttribute('fill', 'currentColor');
+        }
+      });
+    });
+  </script>
+
+
+</body></html>

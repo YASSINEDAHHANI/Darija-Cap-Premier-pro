@@ -1,0 +1,63 @@
+{
+  "base": [
+    {
+      "id": "clean-pop",
+      "name": "Clean Pop",
+      "file": "base/clean-pop.mogrt",
+      "preview": "base/clean-pop.mp4",
+      "colorMode": "single"
+    },
+    {
+      "id": "soft-box",
+      "name": "Soft Box",
+      "file": "base/soft-box.mogrt",
+      "preview": "base/soft-box.mp4",
+      "colorMode": "single"
+    },
+    {
+      "id": "minimal",
+      "name": "Minimal",
+      "file": "base/minimal.mogrt",
+      "preview": "base/minimal.mp4",
+      "colorMode": "single"
+    }
+  ],
+  "hero": [
+    {
+      "id": "impact-zoom",
+      "name": "Impact Zoom",
+      "file": "hero/impact-zoom.mogrt",
+      "preview": "hero/impact-zoom.mp4",
+      "colorMode": "gradient-deep",
+      "tag": "Zoom",
+      "previewWord": "ZOOM"
+    },
+    {
+      "id": "kinetic-depth",
+      "name": "Kinetic Depth",
+      "file": "hero/kinetic-depth.mogrt",
+      "preview": "hero/kinetic-depth.mp4",
+      "colorMode": "gradient-light",
+      "tag": "Depth",
+      "previewWord": "Depth"
+    },
+    {
+      "id": "flash-slam",
+      "name": "Flash Slam",
+      "file": "hero/flash-slam.mogrt",
+      "preview": "hero/flash-slam.mp4",
+      "colorMode": "gradient-deep",
+      "tag": "Slam",
+      "previewWord": "SLAM"
+    },
+    {
+      "id": "glow-punch",
+      "name": "Glow Punch",
+      "file": "hero/glow-punch.mogrt",
+      "preview": "hero/glow-punch.mp4",
+      "colorMode": "gradient-light",
+      "tag": "Glow",
+      "previewWord": "GLOW"
+    }
+  ]
+}
