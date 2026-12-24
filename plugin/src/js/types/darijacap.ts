@@ -41,8 +41,19 @@ export type PresetEngine = "native" | "ae";
 export interface SystemFontItem {
   postScriptName: string;
   displayName: string;
-  familyName?: string;
+  familyName: string;
+  styleName?: string;
+  weight?: number;
+  /** Draws Arabic / Latin letters. */
+  arabic?: boolean;
+  latin?: boolean;
+  source?: "windows" | "user" | "adobe";
   fileName?: string;
+  filePath?: string;
+  /** Face inside a .ttc / .otc collection. */
+  collection?: boolean;
+  /** Axis values when this is a named style of a variable font. */
+  variation?: Record<string, number>;
 }
 
 export interface BasePresetItem {
@@ -76,6 +87,9 @@ export interface HeroPresetItem {
   colorPropNames?: string[];
   fontEditEnabled?: boolean;
   fontSizePx?: number;
+  /** Overrides (presets.json): ms until the effect is readable, and until it first shows. */
+  leadInMs?: number;
+  hiddenMs?: number;
   tag: string;
   previewWord: string;
   accentColor: string;
@@ -130,6 +144,8 @@ export interface SequenceInfo {
   outPointSec: number;
   hasInOut: boolean;
   sequenceZeroPointMs?: number;
+  frameWidth?: number;
+  frameHeight?: number;
   tracks: TrackOption[];
   isMock?: boolean;
 }
@@ -222,10 +238,13 @@ export interface PlannedMogrtClip {
   shadowHex?: string;
   textPropNames: string[];
   colorPropNames: string[];
-  xPosPercent?: number;
+  xPosPercent: number;
   yPosPercent: number;
-  scalePercent?: number;
+  scalePercent: number;
   animationId?: NativeAnimationId;
+  /** Native text only: font size and tall-letter height, in sequence pixels at 100 % scale. */
+  fontSizePx?: number;
+  letterHeightPx?: number;
   fontPostScriptName: string | null;
   fontEditEnabled: boolean;
 }
@@ -238,6 +257,12 @@ export interface MogrtTimelinePlan {
   rangeEndSec?: number;
   layoutMode: MogrtLayoutMode;
   stackGapPercent: number;
+  frameWidth: number;
+  frameHeight: number;
+  /** Guards a long placement against the user switching sequences. */
+  sequenceId?: string;
+  /** Set on follow-up batches: the first caption track, as an index. */
+  baseTrackIndex?: number;
   replacePrevious?: boolean;
   baseTrackClipsCount: number;
   heroTrackClipsCount: number;

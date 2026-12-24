@@ -63,6 +63,38 @@ export const STARTER_LOANWORD_DICTIONARY = {
   كاميرا: 'caméra',
 };
 
+/**
+ * The Darija model already writes French in Latin letters, except now and then for these words.
+ * Only words that are never written in Arabic letters by choice: "فيديو" or "طاكسي" stay as they are.
+ */
+export const FRENCH_IN_ARABIC_LETTERS = {
+  دونك: 'donc',
+  ديجا: 'déjà',
+  سورتو: 'surtout',
+  جوستومون: 'justement',
+  نورمالمون: 'normalement',
+  فريمون: 'vraiment',
+  كليان: 'client',
+  كليون: 'client',
+  الكليان: 'le client',
+  الكليون: 'le client',
+  لكليان: 'le client',
+  لكليون: 'le client',
+  باسيون: 'patient',
+  لباسيون: 'le patient',
+  الباسيون: 'le patient',
+  موتيف: 'motif',
+  لموتيف: 'le motif',
+  الموتيف: 'le motif',
+  كونسيلتاسيون: 'consultation',
+  لاكونسيلتاسيون: 'la consultation',
+  بروفيزوار: 'provisoire',
+  كونيكسيون: 'connexion',
+  الكونيكسيون: 'la connexion',
+  ابليكاسيون: 'application',
+  لابليكاسيون: "l'application",
+};
+
 const STANDALONE_SPELLING_FIXES = new Map([
   ['علي', 'على'],
   ['حتي', 'حتى'],
@@ -177,16 +209,26 @@ export function fixDarijaWordSpelling(rawWord) {
   return rawWord;
 }
 
+/** Replace one word by several, which share its time in proportion to their length. */
+function splitWord(word, texts) {
+  const letters = texts.join('').length;
+  const span = Math.max(texts.length * 30, word.endMs - word.startMs);
+  let done = 0;
+  return texts.map((text) => {
+    const startMs = Math.round(word.startMs + (span * done) / letters);
+    done += text.length;
+    return { ...word, text, startMs, endMs: Math.round(word.startMs + (span * done) / letters) };
+  });
+}
+
 /**
- * Apply starter + custom French/English loanword dictionary to word tokens.
+ * Apply a French/English loanword dictionary (Arabic spelling -> Latin spelling) to word tokens.
  * Splits multi-word dictionary replacements proportionally within the word's [startMs, endMs].
  */
-export function applyLoanwordDictionary(words, customDictionary = {}, brandKeywords = []) {
-  const dict = new Map(Object.entries(STARTER_LOANWORD_DICTIONARY));
-  if (customDictionary && typeof customDictionary === 'object') {
-    for (const [k, v] of Object.entries(customDictionary)) {
-      if (k && typeof v === 'string') dict.set(k.trim(), v.trim());
-    }
+export function applyLoanwordDictionary(words, dictionary = {}, brandKeywords = []) {
+  const dict = new Map();
+  for (const [k, v] of Object.entries(dictionary)) {
+    if (k && typeof v === 'string') dict.set(k.trim(), v.trim());
   }
 
   const out = [];
@@ -204,25 +246,7 @@ export function applyLoanwordDictionary(words, customDictionary = {}, brandKeywo
       continue;
     }
 
-    const totalSpan = Math.max(parts.length * 30, w.endMs - w.startMs);
-    const totalChars = parts.reduce((acc, p) => acc + p.length, 0) || parts.length;
-    let cursor = w.startMs;
-
-    parts.forEach((part, idx) => {
-      const isFirst = idx === 0;
-      const isLast = idx === parts.length - 1;
-      const pieceText = `${isFirst ? prefix : ''}${part}${isLast ? suffix : ''}`;
-      const sliceMs = isLast
-        ? Math.max(cursor + 30, w.endMs) - cursor
-        : Math.max(30, Math.round((totalSpan * part.length) / totalChars));
-      const pieceEnd = isLast ? Math.max(cursor + 30, w.endMs) : cursor + sliceMs;
-      out.push({
-        text: pieceText,
-        startMs: cursor,
-        endMs: pieceEnd,
-      });
-      cursor = pieceEnd;
-    });
+    out.push(...splitWord(w, [`${prefix}${parts[0]}`, ...parts.slice(1, -1), `${parts.at(-1)}${suffix}`]));
   }
 
   return applyBrandKeywords(out, brandKeywords);
@@ -324,7 +348,6 @@ export function applyBrandKeywords(words, brandKeywords = []) {
 
     for (const brand of parsedBrands) {
       const spanLen = brand.tokens.length;
-      if (i + spanLen > words.length) continue;
 
       if (spanLen === 1) {
         const w = words[i];
@@ -338,13 +361,12 @@ export function applyBrandKeywords(words, brandKeywords = []) {
           break;
         }
       } else {
-        let allTokensMatch = true;
-        for (let k = 0; k < spanLen; k++) {
+        let allTokensMatch = i + spanLen <= words.length;
+        for (let k = 0; allTokensMatch && k < spanLen; k++) {
           const cand = toLatinCandidate(words[i + k].text);
           const { core } = splitPunctuation(words[i + k].text);
           if (!isBrandMatch(cand, brand.tokens[k]) && !isBrandMatch(core, brand.tokens[k])) {
             allTokensMatch = false;
-            break;
           }
         }
         if (allTokensMatch) {
@@ -354,6 +376,16 @@ export function applyBrandKeywords(words, brandKeywords = []) {
             out.push({ ...w, text: `${prefix}${brand.tokens[k]}${suffix}` });
           }
           i += spanLen;
+          matched = true;
+          break;
+        }
+        // "Flora Vallée" heard as one word: "Floravali".
+        const { prefix, core, suffix } = splitPunctuation(words[i].text);
+        const whole = brand.tokens.join('');
+        if (isBrandMatch(core, whole) || isBrandMatch(toLatinCandidate(core), whole)) {
+          const [first, ...rest] = brand.tokens;
+          out.push(...splitWord(words[i], [`${prefix}${first}`, ...rest.slice(0, -1), `${rest.at(-1)}${suffix}`]));
+          i += 1;
           matched = true;
           break;
         }

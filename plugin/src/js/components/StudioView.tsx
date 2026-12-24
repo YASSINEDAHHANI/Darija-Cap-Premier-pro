@@ -1,15 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
-  ChevronDown,
   Download,
   Merge,
   RefreshCw,
-  Search,
   Sliders,
   Sparkles,
   Type,
-  X,
 } from "lucide-react";
 import type {
   ApplyTimelineMode,
@@ -27,6 +24,7 @@ import type {
 } from "../types/darijacap";
 import { buildHeroShadeMap, deriveGradientPair } from "../lib/colorUtils";
 import type { TranslationDict } from "../lib/i18n";
+import { FontSection } from "./FontSection";
 import { WordPopover } from "./WordPopover";
 
 interface StudioViewProps {
@@ -58,6 +56,8 @@ interface StudioViewProps {
   scalePercent: number;
   onChangeScalePercent: (scale: number) => void;
   systemFonts: SystemFontItem[];
+  fontsLoading: boolean;
+  onRescanFonts: () => void;
   baseFontPostScript: string;
   onChangeBaseFontPostScript: (psName: string) => void;
   heroFontPostScript: string;
@@ -67,6 +67,7 @@ interface StudioViewProps {
   onExportSrt: () => void;
   onApplyToTimeline: () => void;
   isApplying: boolean;
+  applyProgress: string;
   statusBanner: string | null;
 }
 
@@ -96,235 +97,6 @@ function getPreviewSeekTime(duration: number): number {
 function isImagePreviewUrl(url: string): boolean {
   return /\.(gif|webp)(\?.*)?$/i.test(url);
 }
-
-const FontSearchSelect: React.FC<{
-  label: string;
-  value: string;
-  onChange: (nextVal: string) => void;
-  fonts: SystemFontItem[];
-  allowSameAsBase?: boolean;
-  defaultLabel: string;
-  sameAsBaseLabel: string;
-  searchPlaceholder: string;
-  noMatchesLabel: string;
-}> = ({
-  label,
-  value,
-  onChange,
-  fonts,
-  allowSameAsBase = false,
-  defaultLabel,
-  sameAsBaseLabel,
-  searchPlaceholder,
-  noMatchesLabel,
-}) => {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDocDown = (e: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (open) {
-      setTimeout(() => inputRef.current?.focus(), 0);
-    } else {
-      setQuery("");
-    }
-  }, [open]);
-
-  const selectedLabel = useMemo(() => {
-    if (allowSameAsBase && (!value || value === "__same__")) {
-      return sameAsBaseLabel;
-    }
-    if (!value || value === "__default__") {
-      return defaultLabel;
-    }
-    const found = fonts.find((f) => f.postScriptName === value);
-    return found ? found.displayName : value;
-  }, [allowSameAsBase, defaultLabel, fonts, sameAsBaseLabel, value]);
-
-  const filteredFonts = useMemo(() => {
-    const rawQ = query.trim().toLowerCase();
-    const normQ = rawQ.replace(/[\s_-]+/g, "");
-    if (!rawQ) return fonts.slice(0, 80);
-
-    return fonts
-      .filter((f) => {
-        const fields = [
-          f.displayName,
-          f.familyName || "",
-          f.postScriptName,
-          f.fileName || "",
-        ];
-        return fields.some((val) => {
-          const lower = val.toLowerCase();
-          if (lower.includes(rawQ)) return true;
-          if (normQ && lower.replace(/[\s_-]+/g, "").includes(normQ)) return true;
-          return false;
-        });
-      })
-      .slice(0, 120);
-  }, [fonts, query]);
-
-  const exactPostScriptCandidate = query.trim().replace(/\s+/g, "-");
-
-  return (
-    <div ref={containerRef} className="relative flex flex-col gap-1">
-      <span className="font-label text-[10px] text-on-surface-muted uppercase tracking-wide">
-        {label}
-      </span>
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className={`w-full h-8 px-2.5 rounded-preview bg-surface-well border flex items-center justify-between gap-1.5 text-left transition-colors ${
-          open
-            ? "border-cobalt-light text-on-surface"
-            : "border-border-subtle text-on-surface hover:border-on-surface-muted/40"
-        }`}
-      >
-        <span className="font-control text-[11px] truncate flex-1">
-          {selectedLabel}
-        </span>
-        <ChevronDown
-          className={`w-3.5 h-3.5 text-on-surface-muted shrink-0 transition-transform ${
-            open ? "rotate-180" : ""
-          }`}
-        />
-      </button>
-
-      {open && (
-        <div className="z-30 mt-0.5 rounded-preview bg-surface-card border border-border-subtle shadow-xl overflow-hidden">
-          <div className="p-1.5 border-b border-[var(--dc-divider)] flex items-center gap-1.5 bg-surface-well/70">
-            <Search className="w-3 h-3 text-on-surface-muted shrink-0" />
-            <input
-              ref={inputRef}
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={searchPlaceholder}
-              className="flex-1 bg-transparent text-[11px] text-on-surface placeholder:text-on-surface-muted focus:outline-none min-w-0"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                className="text-on-surface-muted hover:text-on-surface"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-
-          <div className="max-h-40 overflow-y-auto divide-y divide-[var(--dc-divider)]/60">
-            {allowSameAsBase && (
-              <button
-                type="button"
-                onClick={() => {
-                  onChange("__same__");
-                  setOpen(false);
-                }}
-                className={`w-full px-2.5 py-1.5 text-left text-[11px] flex items-center justify-between hover:bg-[var(--dc-hover-row)] ${
-                  value === "__same__" || !value
-                    ? "text-cobalt-light font-semibold"
-                    : "text-on-surface"
-                }`}
-              >
-                <span className="truncate">{sameAsBaseLabel}</span>
-                {(value === "__same__" || !value) && (
-                  <Check className="w-3 h-3 shrink-0" />
-                )}
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                onChange(allowSameAsBase ? "__default__" : "");
-                setOpen(false);
-              }}
-              className={`w-full px-2.5 py-1.5 text-left text-[11px] flex items-center justify-between hover:bg-[var(--dc-hover-row)] ${
-                (allowSameAsBase ? value === "__default__" : !value)
-                  ? "text-cobalt-light font-semibold"
-                  : "text-on-surface"
-              }`}
-            >
-              <span className="truncate">{defaultLabel}</span>
-              {(allowSameAsBase ? value === "__default__" : !value) && (
-                <Check className="w-3 h-3 shrink-0" />
-              )}
-            </button>
-
-            {filteredFonts.length === 0 ? (
-              <div className="px-2.5 py-2 text-[10px] text-on-surface-muted text-center">
-                {noMatchesLabel}
-              </div>
-            ) : (
-              filteredFonts.map((f) => {
-                const isSelected = value === f.postScriptName;
-                return (
-                  <button
-                    key={f.postScriptName}
-                    type="button"
-                    onClick={() => {
-                      onChange(f.postScriptName);
-                      setOpen(false);
-                    }}
-                    className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-[var(--dc-hover-row)] ${
-                      isSelected
-                        ? "text-cobalt-light font-semibold"
-                        : "text-on-surface"
-                    }`}
-                  >
-                    <span className="text-[11px] truncate">{f.displayName}</span>
-                    <span className="font-mono text-[9.5px] text-on-surface-muted shrink-0 truncate max-w-[95px]">
-                      {f.postScriptName}
-                    </span>
-                  </button>
-                );
-              })
-            )}
-
-            {exactPostScriptCandidate &&
-              /^[!-~]+$/.test(exactPostScriptCandidate) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChange(exactPostScriptCandidate);
-                    setOpen(false);
-                  }}
-                  className="w-full px-2.5 py-1.5 text-left text-[10.5px] text-cobalt-light hover:bg-[var(--dc-hover-row)] flex items-center justify-between gap-1.5 bg-surface-well/40"
-                >
-                  <span className="truncate">
-                    Use exact PostScript name: &quot;{exactPostScriptCandidate}&quot;
-                  </span>
-                </button>
-              )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
 
 const BasePresetCard: React.FC<{
   preset: BasePresetItem;
@@ -480,6 +252,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
   scalePercent,
   onChangeScalePercent,
   systemFonts,
+  fontsLoading,
+  onRescanFonts,
   baseFontPostScript,
   onChangeBaseFontPostScript,
   heroFontPostScript,
@@ -489,6 +263,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   onExportSrt,
   onApplyToTimeline,
   isApplying,
+  applyProgress,
   statusBanner,
 }) => {
   const [narrowPane, setNarrowPane] = useState<StudioSubPane>("captions");
@@ -843,33 +618,6 @@ export const StudioView: React.FC<StudioViewProps> = ({
         </div>
       </section>
 
-      {/* Fonts */}
-      <section className="rounded-card bg-surface-card sculpted-card p-2.5 flex flex-col gap-2">
-        <div className="grid grid-cols-2 gap-2">
-          <FontSearchSelect
-            label={t.studio.baseFont}
-            value={baseFontPostScript}
-            onChange={onChangeBaseFontPostScript}
-            fonts={systemFonts}
-            defaultLabel={t.studio.mogrtDefault}
-            sameAsBaseLabel={t.studio.sameAsBase}
-            searchPlaceholder={t.studio.searchFonts}
-            noMatchesLabel={t.studio.noFontsMatch}
-          />
-          <FontSearchSelect
-            label={t.studio.heroFont}
-            value={heroFontPostScript}
-            onChange={onChangeHeroFontPostScript}
-            fonts={systemFonts}
-            allowSameAsBase
-            defaultLabel={t.studio.mogrtDefault}
-            sameAsBaseLabel={t.studio.sameAsBase}
-            searchPlaceholder={t.studio.searchFonts}
-            noMatchesLabel={t.studio.noFontsMatch}
-          />
-        </div>
-      </section>
-
       {/* Palette & Layout */}
       <section className="rounded-card bg-surface-card sculpted-card p-2.5 flex flex-col gap-2.5">
         <div className="grid grid-cols-3 gap-1.5">
@@ -1002,6 +750,17 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden px-panel-pad py-2.5">
+      <FontSection
+        t={t}
+        fonts={systemFonts}
+        loading={fontsLoading}
+        onRescan={onRescanFonts}
+        baseFont={baseFontPostScript}
+        onChangeBaseFont={onChangeBaseFontPostScript}
+        heroFont={heroFontPostScript}
+        onChangeHeroFont={onChangeHeroFontPostScript}
+      />
+
       {/* Mobile / narrow CEP pane switcher */}
       <div className="md:hidden grid grid-cols-2 bg-surface-track sculpted-track rounded-pill p-0.5 gap-0.5 mb-2.5 shrink-0">
         <button
@@ -1114,7 +873,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>
-              {isApplying ? t.studio.applying : t.studio.applyToTimeline}
+              {isApplying ? `${t.studio.applying} ${applyProgress}` : t.studio.applyToTimeline}
             </span>
           </button>
         </div>

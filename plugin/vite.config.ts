@@ -9,7 +9,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { extendscriptConfig } from "./vite.es.config";
 import { scanPresetsFromDisk } from "./src/js/lib/presetDiscovery";
-import { scanSystemFontsFromDisk } from "./src/js/lib/fontScanner";
+import { scanSystemFontsSync } from "./src/js/lib/fontScanner";
 
 const extensions = [".js", ".ts", ".tsx"];
 
@@ -29,6 +29,7 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 function presetDevServerPlugin(): Plugin {
+  let fontList: ReturnType<typeof scanSystemFontsSync> = [];
   return {
     name: "darijacap-preset-dev-middleware",
     configureServer(server) {
@@ -53,17 +54,26 @@ function presetDevServerPlugin(): Plugin {
         }
 
         if (urlPath === "/__fonts") {
-          const fonts = scanSystemFontsFromDisk(
+          fontList = scanSystemFontsSync({
             fs,
             path,
-            process.env,
-            false,
-            { osMod: os, childProcessMod: child_process }
-          );
+            env: process.env,
+            homeDir: os.homedir(),
+            spawnSync: child_process.spawnSync,
+          });
           res.statusCode = 200;
           res.setHeader("Content-Type", "application/json; charset=utf-8");
           res.setHeader("Cache-Control", "no-store");
-          res.end(JSON.stringify(fonts));
+          res.end(JSON.stringify(fontList));
+          return;
+        }
+
+        // Only files of fonts found by the scan above can be read.
+        if (urlPath.startsWith("/__fonts/file/")) {
+          const name = decodeURIComponent(urlPath.slice("/__fonts/file/".length));
+          const file = fontList.find((f) => f.postScriptName === name)?.filePath;
+          res.statusCode = file ? 200 : 404;
+          res.end(file ? fs.readFileSync(file) : "Font not found");
           return;
         }
 

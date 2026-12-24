@@ -1,549 +1,497 @@
 import type { SystemFontItem } from "../types/darijacap";
 
-export interface ScannedFontItem extends SystemFontItem {
-  familyName?: string;
-  fileName?: string;
-}
+/**
+ * Finds every font Premiere Pro can use on Windows and reads its real names from the file itself.
+ *
+ *  - C:\Windows\Fonts and the per-user font folder
+ *  - fonts registered elsewhere (HKLM / HKCU ...\CurrentVersion\Fonts), Store apps included
+ *  - Adobe Fonts synced by Creative Cloud (hidden files without extension), fonts uploaded to
+ *    Creative Cloud, and Adobe's shared font folder
+ *
+ * Handles .ttf, .otf, .ttc / .otc collections and the named styles of variable fonts.
+ */
 
-interface FontFsLike {
+export type ScannedFontItem = SystemFontItem;
+
+type ReadRange = (offset: number, length: number) => Uint8Array | null;
+type FontSource = NonNullable<SystemFontItem["source"]>;
+type Env = Record<string, string | undefined>;
+
+export interface FontFsLike {
   existsSync: (p: string) => boolean;
   readdirSync: (p: string) => string[];
-  statSync?: (p: string) => { isDirectory: () => boolean };
-  openSync?: (p: string, flags: string) => number;
-  readSync?: (
-    fd: number,
-    buffer: Uint8Array,
-    offset: number,
-    length: number,
-    position: number
-  ) => number;
-  closeSync?: (fd: number) => void;
-  readFileSync: (p: string) => Uint8Array;
+  statSync: (p: string) => { isDirectory: () => boolean };
+  openSync: (p: string, flags: string) => number;
+  readSync: (fd: number, buffer: Uint8Array, offset: number, length: number, position: number) => number;
+  closeSync: (fd: number) => void;
 }
 
-interface FontPathLike {
+export interface FontPathLike {
   join: (...parts: string[]) => string;
   extname: (p: string) => string;
-  basename?: (p: string) => string;
+  basename: (p: string) => string;
 }
 
-export interface FontScanExtra {
-  osMod?: { homedir?: () => string; platform?: () => string };
-  childProcessMod?: {
-    spawnSync?: (
-      cmd: string,
-      args: string[],
-      opts?: Record<string, unknown>
-    ) => { status?: number | null; stdout?: string };
-  };
+export interface FontScanDeps {
+  fs: FontFsLike;
+  path: FontPathLike;
+  env?: Env;
+  homeDir?: string;
+  spawnSync?: (
+    cmd: string,
+    args: string[],
+    opts?: Record<string, unknown>
+  ) => { status?: number | null; stdout?: string | Uint8Array };
 }
 
-const VALID_SFNT_VERSIONS = new Set([
-  0x00010000, // TrueType / variable TT
-  0x4f54544f, // 'OTTO' CFF/OpenType
-  0x74727565, // 'true'
-]);
+// --- OpenType tables -----------------------------------------------------------------------
 
-const TTC_TAG = 0x74746366; // 'ttcf'
-const SUPPORTED_FONT_EXTS = new Set([".ttf", ".otf", ".ttc"]);
+const SFNT_VERSIONS = new Set([0x00010000, 0x4f54544f /* OTTO */, 0x74727565 /* true */]);
+const COLLECTION_TAG = 0x74746366; // ttcf
+const FONT_EXTENSIONS = new Set([".ttf", ".otf", ".ttc", ".otc"]);
+const MAX_TABLE_BYTES = 8_000_000;
+const NAME = { family: 1, style: 2, full: 4, postScript: 6, typoFamily: 16, typoStyle: 17, variationPrefix: 25 };
 
-let cachedFonts: ScannedFontItem[] | null = null;
+const view = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength);
+const isPostScriptName = (s: string) => /^[!-~]+$/.test(s);
+const asciiAlnum = (s: string) => s.replace(/[^A-Za-z0-9]/g, "");
 
-function decodeNameBytes(bytes: Uint8Array, platformID: number): string {
-  if (bytes.length === 0) return "";
+function decodeName(bytes: Uint8Array, platformId: number): string {
   let out = "";
-  if (platformID === 3 || platformID === 0) {
-    // Big-endian UTF-16 pairs
+  if (platformId === 1) {
+    for (const code of bytes) if (code >= 0x20 && code !== 0x7f) out += String.fromCharCode(code);
+  } else {
     for (let i = 0; i + 1 < bytes.length; i += 2) {
       const code = (bytes[i] << 8) | bytes[i + 1];
-      if (code > 0) out += String.fromCharCode(code);
-    }
-  } else {
-    // Mac Roman / ASCII
-    for (let i = 0; i < bytes.length; i++) {
-      const code = bytes[i];
-      if (code >= 0x20 && code !== 0x7f) out += String.fromCharCode(code);
+      if (code) out += String.fromCharCode(code);
     }
   }
-  return out.replace(/\0/g, "").trim();
+  return out.trim();
 }
 
-function scoreNameRecord(
-  platformID: number,
-  encodingID: number,
-  languageID: number
-): number {
-  if (platformID === 3 && (encodingID === 1 || encodingID === 10)) {
-    return languageID === 0x0409 ? 6 : 5;
+/** Best string for every name ID: Windows English first, then other Windows, Unicode, Mac. */
+function readNames(table: Uint8Array): Map<number, string> {
+  const v = view(table);
+  const count = v.getUint16(2);
+  const strings = v.getUint16(4);
+  const best = new Map<number, { score: number; value: string }>();
+  for (let i = 0; i < count; i++) {
+    const at = 6 + i * 12;
+    if (at + 12 > table.length) break;
+    const platformId = v.getUint16(at);
+    const languageId = v.getUint16(at + 4);
+    const nameId = v.getUint16(at + 6);
+    const start = strings + v.getUint16(at + 10);
+    const end = start + v.getUint16(at + 8);
+    if (end > table.length || end === start) continue;
+    const score =
+      platformId === 3 ? (languageId === 0x0409 ? 6 : 4) : platformId === 0 ? 3 : languageId === 0 ? 2 : 1;
+    if ((best.get(nameId)?.score ?? 0) >= score) continue;
+    const value = decodeName(table.subarray(start, end), platformId);
+    if (value) best.set(nameId, { score, value });
   }
-  if (platformID === 3) return 4;
-  if (platformID === 0) return 3;
-  if (platformID === 1 && languageID === 0) return 2;
-  if (platformID === 1) return 1;
-  return 0;
+  return new Map([...best].map(([id, b]) => [id, b.value]));
 }
 
-function sanitizePostScriptFallback(family: string, subfamily: string): string {
-  const famClean = family
-    .trim()
-    .replace(/\s+/g, "")
-    .replace(/[^\x21-\x7E]/g, "");
-  if (!famClean) return "";
-  const subClean = subfamily
-    .trim()
-    .replace(/\s+/g, "")
-    .replace(/[^\x21-\x7E]/g, "");
-  const raw =
-    subClean && !/^regular$/i.test(subClean) ? `${famClean}-${subClean}` : famClean;
-  return /^[!-~]+$/.test(raw) ? raw : "";
-}
-
-function parseSingleSfntFace(
-  readRange: (offset: number, length: number) => Uint8Array | null,
-  sfntOffset: number,
-  fileName?: string
-): ScannedFontItem | null {
-  try {
-    const header = readRange(sfntOffset, 12);
-    if (!header || header.length < 12) return null;
-    const hView = new DataView(header.buffer, header.byteOffset, header.byteLength);
-    const sfnt = hView.getUint32(0, false);
-    if (!VALID_SFNT_VERSIONS.has(sfnt)) return null;
-
-    const numTables = hView.getUint16(4, false);
-    if (numTables === 0 || numTables > 256) return null;
-
-    const dirBytes = readRange(sfntOffset + 12, numTables * 16);
-    if (!dirBytes || dirBytes.length < numTables * 16) return null;
-    const dView = new DataView(
-      dirBytes.buffer,
-      dirBytes.byteOffset,
-      dirBytes.byteLength
-    );
-
-    let nameOffset = -1;
-    let nameLength = 0;
-    for (let i = 0; i < numTables; i++) {
-      const pos = i * 16;
-      const tag = String.fromCharCode(
-        dirBytes[pos],
-        dirBytes[pos + 1],
-        dirBytes[pos + 2],
-        dirBytes[pos + 3]
-      );
-      if (tag === "name") {
-        nameOffset = dView.getUint32(pos + 8, false);
-        nameLength = dView.getUint32(pos + 12, false);
-        break;
-      }
-    }
-
-    if (nameOffset < 0 || nameLength < 6 || nameLength > 8_000_000) {
-      return null;
-    }
-
-    const nameBuf = readRange(nameOffset, nameLength);
-    if (!nameBuf || nameBuf.length < 6) return null;
-    const nView = new DataView(
-      nameBuf.buffer,
-      nameBuf.byteOffset,
-      nameBuf.byteLength
-    );
-
-    const count = nView.getUint16(2, false);
-    const stringOffset = nView.getUint16(4, false);
-    if (stringOffset > nameBuf.length) return null;
-
-    const best: Record<number, { score: number; value: string }> = {};
-
-    for (let i = 0; i < count; i++) {
-      const recOff = 6 + i * 12;
-      if (recOff + 12 > stringOffset || recOff + 12 > nameBuf.length) break;
-
-      const platformID = nView.getUint16(recOff, false);
-      const encodingID = nView.getUint16(recOff + 2, false);
-      const languageID = nView.getUint16(recOff + 4, false);
-      const nameID = nView.getUint16(recOff + 6, false);
-      if (
-        nameID !== 1 &&
-        nameID !== 2 &&
-        nameID !== 4 &&
-        nameID !== 6 &&
-        nameID !== 16 &&
-        nameID !== 17
-      ) {
-        continue;
-      }
-
-      const strLen = nView.getUint16(recOff + 8, false);
-      const strOff = nView.getUint16(recOff + 10, false);
-      const start = stringOffset + strOff;
-      const end = start + strLen;
-      if (strLen === 0 || end > nameBuf.length) continue;
-
-      const score = scoreNameRecord(platformID, encodingID, languageID);
-      if (best[nameID] && best[nameID].score > score) continue;
-
-      const decoded = decodeNameBytes(nameBuf.subarray(start, end), platformID);
-      if (!decoded) continue;
-
-      if (!best[nameID] || score >= best[nameID].score) {
-        best[nameID] = { score, value: decoded };
-      }
-    }
-
-    const typographicFamily = best[16]?.value || "";
-    const fontFamily = best[1]?.value || "";
-    const effectiveFamily = typographicFamily || fontFamily;
-    const effectiveSubfamily = best[17]?.value || best[2]?.value || "";
-    const fullName = best[4]?.value || "";
-    const psRaw = (best[6]?.value || "").replace(/\0/g, "").trim();
-
-    let postScriptName = psRaw;
-    if (!postScriptName && effectiveFamily) {
-      postScriptName = sanitizePostScriptFallback(
-        effectiveFamily,
-        effectiveSubfamily
-      );
-    } else if (postScriptName && /\s/.test(postScriptName)) {
-      const collapsed = postScriptName.replace(/\s+/g, "-");
-      if (/^[!-~]+$/.test(collapsed)) {
-        postScriptName = collapsed;
-      }
-    }
-
-    if (!postScriptName || !/^[!-~]+$/.test(postScriptName)) {
-      return null;
-    }
-
-    const displayName =
-      fullName ||
-      (effectiveFamily &&
-      effectiveSubfamily &&
-      !/^regular$/i.test(effectiveSubfamily)
-        ? `${effectiveFamily} ${effectiveSubfamily}`
-        : effectiveFamily) ||
-      postScriptName;
-
-    if (
-      !displayName ||
-      displayName.startsWith(".") ||
-      postScriptName.startsWith(".")
-    ) {
-      return null;
-    }
-
-    return {
-      postScriptName,
-      displayName,
-      familyName: effectiveFamily || displayName,
-      ...(fileName ? { fileName } : {}),
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Parses OpenType `name` tables for `.ttf`, `.otf`, and multi-face `.ttc` TrueType Collections
- * without loading the full font file into RAM.
- */
-export function parseOpenTypeFontFaces(
-  readRange: (offset: number, length: number) => Uint8Array | null,
-  fileName?: string
-): ScannedFontItem[] {
-  try {
-    const header = readRange(0, 12);
-    if (!header || header.length < 12) return [];
-    const hView = new DataView(header.buffer, header.byteOffset, header.byteLength);
-    const tag = hView.getUint32(0, false);
-
-    if (tag === TTC_TAG) {
-      const numFonts = hView.getUint32(8, false);
-      if (numFonts === 0 || numFonts > 64) return [];
-      const offsetsBuf = readRange(12, numFonts * 4);
-      if (!offsetsBuf || offsetsBuf.length < numFonts * 4) return [];
-      const oView = new DataView(
-        offsetsBuf.buffer,
-        offsetsBuf.byteOffset,
-        offsetsBuf.byteLength
-      );
-      const out: ScannedFontItem[] = [];
-      for (let i = 0; i < numFonts; i++) {
-        const sfntOffset = oView.getUint32(i * 4, false);
-        const face = parseSingleSfntFace(readRange, sfntOffset, fileName);
-        if (face) out.push(face);
-      }
-      return out;
-    }
-
-    const single = parseSingleSfntFace(readRange, 0, fileName);
-    return single ? [single] : [];
-  } catch {
-    return [];
-  }
-}
-
-export function parseOpenTypeFontNames(
-  readRange: (offset: number, length: number) => Uint8Array | null
-): SystemFontItem | null {
-  return parseOpenTypeFontFaces(readRange)[0] || null;
-}
-
-function readFontsFromFile(
-  filePath: string,
-  fsMod: FontFsLike,
-  pathMod: FontPathLike
-): ScannedFontItem[] {
-  const fileName = pathMod.basename
-    ? pathMod.basename(filePath)
-    : filePath.split(/[/\\]+/).pop() || "";
-
-  if (fsMod.openSync && fsMod.readSync && fsMod.closeSync) {
-    let fd = -1;
-    try {
-      fd = fsMod.openSync(filePath, "r");
-      return parseOpenTypeFontFaces((offset, length) => {
-        const buf = new Uint8Array(length);
-        const bytesRead = fsMod.readSync!(fd, buf, 0, length, offset);
-        if (bytesRead <= 0) return null;
-        return bytesRead === length ? buf : buf.subarray(0, bytesRead);
-      }, fileName);
-    } catch {
-      return [];
-    } finally {
-      if (fd !== -1) {
-        try {
-          fsMod.closeSync(fd);
-        } catch {
-          // ignore
-        }
-      }
+/** True when the font's character map draws every one of these code points. */
+function coversAll(cmap: Uint8Array, codePoints: number[]): boolean {
+  const v = view(cmap);
+  let table = -1;
+  let format = 0;
+  for (let i = 0; i < v.getUint16(2); i++) {
+    const platformId = v.getUint16(4 + i * 8);
+    const encodingId = v.getUint16(6 + i * 8);
+    const at = v.getUint32(8 + i * 8);
+    if (platformId !== 0 && !(platformId === 3 && (encodingId === 1 || encodingId === 10))) continue;
+    const f = v.getUint16(at);
+    if ((f === 4 || f === 12) && f >= format) {
+      table = at;
+      format = f;
     }
   }
+  if (table < 0) return false;
 
-  try {
-    const full = fsMod.readFileSync(filePath);
-    return parseOpenTypeFontFaces((offset, length) => {
-      if (offset + length > full.length) return null;
-      return full.subarray(offset, offset + length);
-    }, fileName);
-  } catch {
-    return [];
-  }
-}
-
-function collectFontFilesInDir(
-  dir: string,
-  fsMod: FontFsLike,
-  pathMod: FontPathLike,
-  depth: number,
-  outFiles: string[]
-) {
-  if (!dir || !fsMod.existsSync(dir)) return;
-  let entries: string[] = [];
-  try {
-    entries = fsMod.readdirSync(dir);
-  } catch {
-    return;
-  }
-  for (const name of entries) {
-    if (!name || name.startsWith(".")) continue;
-    const full = pathMod.join(dir, name);
-    const ext = pathMod.extname(name).toLowerCase();
-    if (SUPPORTED_FONT_EXTS.has(ext)) {
-      outFiles.push(full);
-    } else if (depth < 2 && fsMod.statSync) {
-      try {
-        if (fsMod.statSync(full).isDirectory()) {
-          collectFontFilesInDir(full, fsMod, pathMod, depth + 1, outFiles);
-        }
-      } catch {
-        // ignore unreadable subdirectories
+  if (format === 12) {
+    const groups = v.getUint32(table + 12);
+    return codePoints.every((cp) => {
+      for (let g = 0; g < groups; g++) {
+        const at = table + 16 + g * 12;
+        if (cp <= v.getUint32(at + 4)) return cp >= v.getUint32(at) && v.getUint32(at + 8) + cp - v.getUint32(at) > 0;
       }
-    }
+      return false;
+    });
   }
-}
-
-function expandEnvPlaceholders(
-  rawPath: string,
-  env: Record<string, string | undefined> | undefined,
-  homeDir: string
-): string {
-  return rawPath.replace(/%([^%]+)%/g, (full, varName: string) => {
-    const upper = varName.toUpperCase();
-    if (env) {
-      for (const [k, v] of Object.entries(env)) {
-        if (k.toUpperCase() === upper && v) return v;
-      }
+  const segX2 = v.getUint16(table + 6);
+  return codePoints.every((cp) => {
+    for (let s = 0; s < segX2; s += 2) {
+      if (cp > v.getUint16(table + 14 + s)) continue;
+      const start = v.getUint16(table + 16 + segX2 + s);
+      if (cp < start) return false;
+      const delta = v.getUint16(table + 16 + segX2 * 2 + s);
+      const rangeAt = table + 16 + segX2 * 3 + s;
+      const range = v.getUint16(rangeAt);
+      const glyph = range === 0 ? cp : v.getUint16(rangeAt + range + (cp - start) * 2);
+      return glyph !== 0 && ((glyph + delta) & 0xffff) !== 0;
     }
-    if (upper === "USERPROFILE" && homeDir) return homeDir;
-    if (upper === "LOCALAPPDATA" && homeDir) return `${homeDir}\\AppData\\Local`;
-    if (upper === "WINDIR" || upper === "SYSTEMROOT") return "C:\\Windows";
-    return full;
+    return false;
   });
 }
 
-function collectRegistryFontFiles(
-  fsMod: FontFsLike,
-  pathMod: FontPathLike,
-  env: Record<string, string | undefined> | undefined,
-  homeDir: string,
-  winFontsDir: string,
-  localFontsDir: string,
-  extra?: FontScanExtra
-): string[] {
-  let spawnFn = extra?.childProcessMod?.spawnSync;
-  if (
-    !spawnFn &&
-    typeof window !== "undefined" &&
-    (window as unknown as { cep?: unknown }).cep &&
-    typeof require === "function"
-  ) {
-    try {
-      spawnFn = require("child_process").spawnSync;
-    } catch {
-      spawnFn = undefined;
-    }
-  }
-  if (!spawnFn) return [];
-
-  const regKeys = [
-    "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
-    "HKCU\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
-  ];
-
-  const found: string[] = [];
-  for (const key of regKeys) {
-    try {
-      const res = spawnFn("reg", ["query", key], {
-        encoding: "utf8",
-        windowsHide: true,
-        timeout: 4000,
-      });
-      if (res.status !== 0 || !res.stdout) continue;
-
-      for (const line of String(res.stdout).split(/\r?\n/)) {
-        const m = line.match(/REG_(?:EXPAND_)?SZ\s+(.+)$/i);
-        if (!m) continue;
-        const rawVal = m[1].trim().replace(/^"+|"+$/g, "");
-        if (!rawVal) continue;
-        const expanded = expandEnvPlaceholders(rawVal, env, homeDir);
-        const ext = pathMod.extname(expanded).toLowerCase();
-        if (!SUPPORTED_FONT_EXTS.has(ext)) continue;
-
-        const isRelative =
-          !expanded.includes(":") &&
-          !expanded.startsWith("\\") &&
-          !expanded.startsWith("/");
-        if (isRelative) {
-          const winCand = pathMod.join(winFontsDir, expanded);
-          if (fsMod.existsSync(winCand)) {
-            found.push(winCand);
-          } else if (localFontsDir) {
-            const locCand = pathMod.join(localFontsDir, expanded);
-            if (fsMod.existsSync(locCand)) found.push(locCand);
-          }
-        } else if (fsMod.existsSync(expanded)) {
-          found.push(expanded);
-        }
-      }
-    } catch {
-      // Ignore registry access failures cleanly
-    }
-  }
-  return found;
+interface NamedInstance {
+  name: string;
+  postScriptName: string;
+  variation: Record<string, number>;
 }
 
-export function scanSystemFontsFromDisk(
-  fsMod: FontFsLike,
-  pathMod: FontPathLike,
-  env?: Record<string, string | undefined>,
-  forceRefresh = false,
-  extra?: FontScanExtra
-): ScannedFontItem[] {
-  if (cachedFonts && !forceRefresh) {
-    return cachedFonts;
-  }
-
-  let homeDir = env?.USERPROFILE || env?.HOME || "";
-  if (!homeDir && extra?.osMod?.homedir) {
-    try {
-      homeDir = extra.osMod.homedir();
-    } catch {
-      homeDir = "";
-    }
-  }
-  if (
-    !homeDir &&
-    typeof window !== "undefined" &&
-    (window as unknown as { cep?: unknown }).cep &&
-    typeof require === "function"
-  ) {
-    try {
-      homeDir = require("os").homedir();
-    } catch {
-      homeDir = "";
-    }
-  }
-
-  const winDir = env?.WINDIR || "C:\\Windows";
-  const winFontsDir = pathMod.join(winDir, "Fonts");
-  const localAppData =
-    env?.LOCALAPPDATA ||
-    (homeDir ? pathMod.join(homeDir, "AppData", "Local") : "");
-  const localFontsDir = localAppData
-    ? pathMod.join(localAppData, "Microsoft", "Windows", "Fonts")
-    : "";
-
-  const dirs = [winFontsDir];
-  if (localFontsDir) {
-    dirs.push(localFontsDir);
-  }
-
-  const candidateFiles: string[] = [];
-  for (const d of dirs) {
-    collectFontFilesInDir(d, fsMod, pathMod, 0, candidateFiles);
-  }
-
-  const regFiles = collectRegistryFontFiles(
-    fsMod,
-    pathMod,
-    env,
-    homeDir,
-    winFontsDir,
-    localFontsDir,
-    extra
+/** Named styles of a variable font ("Light", "Bold"...), named the way Adobe apps name them. */
+function readInstances(fvar: Uint8Array, names: Map<number, string>, defaultPostScript: string): NamedInstance[] {
+  const v = view(fvar);
+  const axesAt = v.getUint16(4);
+  const axisCount = v.getUint16(8);
+  const axisSize = v.getUint16(10);
+  const instanceCount = v.getUint16(12);
+  const instanceSize = v.getUint16(14);
+  const fixed = (at: number) => v.getInt32(at) / 65536;
+  const axes = Array.from({ length: axisCount }, (_, i) => {
+    const at = axesAt + i * axisSize;
+    return { tag: String.fromCharCode(...fvar.subarray(at, at + 4)), default: fixed(at + 8) };
+  });
+  const prefix = asciiAlnum(
+    names.get(NAME.variationPrefix) || names.get(NAME.typoFamily) || names.get(NAME.family) || ""
   );
-  for (const rf of regFiles) {
-    candidateFiles.push(rf);
+  const out: NamedInstance[] = [];
+  for (let i = 0; i < instanceCount; i++) {
+    const at = axesAt + axisCount * axisSize + i * instanceSize;
+    const name = names.get(v.getUint16(at));
+    if (!name) continue;
+    const variation: Record<string, number> = {};
+    axes.forEach((axis, k) => (variation[axis.tag] = fixed(at + 4 + k * 4)));
+    const ownNameId = instanceSize >= axisCount * 4 + 6 ? v.getUint16(at + 4 + axisCount * 4) : 0xffff;
+    const isDefault = axes.every((axis) => variation[axis.tag] === axis.default);
+    const postScriptName =
+      (ownNameId !== 0xffff && names.get(ownNameId)) || (isDefault ? defaultPostScript : `${prefix}-${asciiAlnum(name)}`);
+    if (isPostScriptName(postScriptName)) out.push({ name, postScriptName, variation });
   }
+  return out;
+}
 
-  const seenPaths = new Set<string>();
-  const uniqueFiles: string[] = [];
-  for (const fPath of candidateFiles) {
-    const norm = fPath.toLowerCase();
-    if (!seenPaths.has(norm)) {
-      seenPaths.add(norm);
-      uniqueFiles.push(fPath);
+function parseFace(read: ReadRange, at: number): SystemFontItem[] {
+  const header = read(at, 12);
+  if (!header || header.length < 12 || !SFNT_VERSIONS.has(view(header).getUint32(0))) return [];
+  const numTables = view(header).getUint16(4);
+  const directory = numTables > 0 && numTables <= 256 ? read(at + 12, numTables * 16) : null;
+  if (!directory || directory.length < numTables * 16) return [];
+
+  const table = (tag: string, maxBytes = MAX_TABLE_BYTES): Uint8Array | null => {
+    for (let i = 0; i < numTables; i++) {
+      const rec = i * 16;
+      if (String.fromCharCode(...directory.subarray(rec, rec + 4)) !== tag) continue;
+      const length = view(directory).getUint32(rec + 12);
+      return length > MAX_TABLE_BYTES ? null : read(view(directory).getUint32(rec + 8), Math.min(length, maxBytes));
+    }
+    return null;
+  };
+  const optional = <T>(fn: () => T, fallback: T): T => {
+    try {
+      return fn();
+    } catch {
+      return fallback; // a damaged secondary table must not hide the font
+    }
+  };
+
+  const nameTable = table("name");
+  if (!nameTable || nameTable.length < 6) return [];
+  const names = readNames(nameTable);
+  const familyName = names.get(NAME.typoFamily) || names.get(NAME.family) || "";
+  const styleName = names.get(NAME.typoStyle) || names.get(NAME.style) || "";
+  const isRegular = !styleName || /^regular$/i.test(styleName);
+  const postScriptName =
+    (names.get(NAME.postScript) || "").replace(/\s+/g, "-") ||
+    asciiAlnum(familyName) + (isRegular ? "" : `-${asciiAlnum(styleName)}`);
+  const displayName =
+    names.get(NAME.full) || (isRegular ? familyName : `${familyName} ${styleName}`) || postScriptName;
+  if (!isPostScriptName(postScriptName) || displayName.startsWith(".") || postScriptName.startsWith(".")) return [];
+
+  const cmap = table("cmap");
+  const os2 = table("OS/2", 8);
+  const item: SystemFontItem = {
+    postScriptName,
+    displayName,
+    familyName: familyName || displayName,
+    styleName: styleName || "Regular",
+    weight: os2 && os2.length >= 6 ? view(os2).getUint16(4) : 400,
+    arabic: optional(() => Boolean(cmap && coversAll(cmap, [0x0627, 0x0628, 0x062d, 0x0645])), false),
+    latin: optional(() => Boolean(cmap && coversAll(cmap, [0x41, 0x61, 0xe9])), false),
+  };
+
+  const fvar = table("fvar");
+  const instances = fvar ? optional(() => readInstances(fvar, names, postScriptName), []) : [];
+  if (instances.length === 0) return [item];
+  return instances.map((inst) => ({
+    ...item,
+    postScriptName: inst.postScriptName,
+    displayName: `${item.familyName} ${inst.name}`,
+    styleName: inst.name,
+    weight: Math.round(inst.variation.wght ?? item.weight ?? 400),
+    variation: inst.variation,
+  }));
+}
+
+/** Every face of a font file. Reads only the tables it needs, never the whole file. */
+export function parseFontFaces(read: ReadRange): SystemFontItem[] {
+  try {
+    const header = read(0, 12);
+    if (!header || header.length < 12) return [];
+    if (view(header).getUint32(0) !== COLLECTION_TAG) return parseFace(read, 0);
+    const count = Math.min(64, view(header).getUint32(8));
+    const offsets = read(12, count * 4);
+    if (!offsets) return [];
+    const faces: SystemFontItem[] = [];
+    for (let i = 0; i < count; i++) {
+      for (const face of parseFace(read, view(offsets).getUint32(i * 4))) faces.push({ ...face, collection: true });
+    }
+    return faces;
+  } catch {
+    return [];
+  }
+}
+
+// --- Where fonts live -----------------------------------------------------------------------
+
+function envLookup(env: Env | undefined, name: string): string {
+  const upper = name.toUpperCase();
+  for (const [key, value] of Object.entries(env || {})) if (key.toUpperCase() === upper && value) return value;
+  return "";
+}
+
+/** `bySignature`: Adobe's synced fonts have no extension, so any file is a candidate there. */
+function listFontFiles(deps: FontScanDeps, dir: string, bySignature: boolean, depth = 0): string[] {
+  const { fs, path } = deps;
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const files: string[] = [];
+  for (const name of entries) {
+    const full = path.join(dir, name);
+    const ext = path.extname(name).toLowerCase();
+    if (FONT_EXTENSIONS.has(ext)) {
+      files.push(full);
+      continue;
+    }
+    let isDirectory = false;
+    try {
+      isDirectory = fs.statSync(full).isDirectory();
+    } catch {
+      continue;
+    }
+    if (isDirectory) {
+      if (depth < 4) files.push(...listFontFiles(deps, full, bySignature, depth + 1));
+    } else if (bySignature && !/^\.(xml|json|log|db|lst|txt|ini|dat)$/.test(ext)) {
+      files.push(full);
     }
   }
+  return files;
+}
 
-  const byPostScript = new Map<string, ScannedFontItem>();
-  for (const fPath of uniqueFiles) {
-    const faces = readFontsFromFile(fPath, fsMod, pathMod);
-    for (const face of faces) {
-      const key = face.postScriptName.toLowerCase();
-      if (!byPostScript.has(key)) {
-        byPostScript.set(key, face);
+/** Font files registered in Windows, wherever they are stored. */
+function listRegisteredFonts(deps: FontScanDeps, folders: { windows: string; user: string }): string[] {
+  const { fs, path, env, spawnSync } = deps;
+  if (!spawnSync) return [];
+  const files: string[] = [];
+  for (const hive of ["HKLM", "HKCU"]) {
+    let output = "";
+    try {
+      // Code page 65001: without it, paths with accents ("C:\Users\Zoé\...") come back garbled.
+      // "/s": fonts from Microsoft Store apps sit in subkeys.
+      const res = spawnSync(
+        "cmd.exe",
+        ["/d", "/s", "/c", `chcp 65001>nul & reg query "${hive}\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts" /s`],
+        { encoding: "utf8", windowsHide: true, windowsVerbatimArguments: true, timeout: 5000 }
+      );
+      output = String(res.stdout || "");
+    } catch {
+      continue;
+    }
+    for (const line of output.split(/\r?\n/)) {
+      const raw = line.match(/\sREG_(?:EXPAND_)?SZ\s+(.+?)\s*$/)?.[1]?.replace(/^"|"$/g, "");
+      if (!raw) continue;
+      const file = raw.replace(/%([^%]+)%/g, (all, name: string) => envLookup(env, name) || all);
+      if (!FONT_EXTENSIONS.has(path.extname(file).toLowerCase())) continue;
+      const isAbsolute = /^([A-Za-z]:|\\\\)/.test(file);
+      const candidates = isAbsolute ? [file] : [path.join(folders.windows, file), path.join(folders.user, file)];
+      const found = candidates.find((c) => fs.existsSync(c));
+      if (found) files.push(found);
+    }
+  }
+  return files;
+}
+
+/** Candidate font files, each once, in the order Premiere would prefer them. */
+export function findFontFiles(deps: FontScanDeps): Array<{ file: string; source: FontSource }> {
+  const { fs, path, env } = deps;
+  const home = deps.homeDir || envLookup(env, "USERPROFILE");
+  const local = envLookup(env, "LOCALAPPDATA") || (home && path.join(home, "AppData", "Local"));
+  const roaming = envLookup(env, "APPDATA") || (home && path.join(home, "AppData", "Roaming"));
+  const windows = path.join(envLookup(env, "WINDIR") || "C:\\Windows", "Fonts");
+  const user = local ? path.join(local, "Microsoft", "Windows", "Fonts") : "";
+
+  const seen = new Set<string>();
+  const out: Array<{ file: string; source: FontSource }> = [];
+  const add = (files: string[], source: FontSource) => {
+    for (const file of files) {
+      const key = file.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ file, source });
+    }
+  };
+
+  add(listFontFiles(deps, windows, false), "windows");
+  if (user) add(listFontFiles(deps, user, false), "user");
+  add(listRegisteredFonts(deps, { windows, user }), "user");
+
+  for (const base of [roaming, local].filter(Boolean)) {
+    const livetype = path.join(base, "Adobe", "CoreSync", "plugins", "livetype");
+    // "r" holds the fonts that are active right now; other layouts are searched only without it.
+    const active = [path.join(livetype, "r"), path.join(livetype, ".r")].filter((d) => fs.existsSync(d));
+    const files = active.flatMap((d) => listFontFiles(deps, d, true));
+    add(files.length > 0 ? files : listFontFiles(deps, livetype, true), "adobe");
+    for (const name of ["User Owned Fonts", ".User Owned Fonts"]) {
+      add(listFontFiles(deps, path.join(base, "Adobe", name), true), "adobe");
+    }
+  }
+  for (const name of ["COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432"]) {
+    const common = envLookup(env, name);
+    if (common) add(listFontFiles(deps, path.join(common, "Adobe", "Fonts"), true), "adobe");
+  }
+  return out;
+}
+
+function readFontFile(deps: FontScanDeps, file: string): SystemFontItem[] {
+  const { fs } = deps;
+  let fd = -1;
+  try {
+    fd = fs.openSync(file, "r");
+    return parseFontFaces((offset, length) => {
+      const buf = new Uint8Array(length);
+      const got = fs.readSync(fd, buf, 0, length, offset);
+      return got > 0 ? buf.subarray(0, got) : null;
+    });
+  } catch {
+    return [];
+  } finally {
+    if (fd !== -1) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // already closed
       }
     }
   }
+}
 
-  const sorted = Array.from(byPostScript.values()).sort((a, b) =>
-    a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" })
-  );
+class FontCollection {
+  private byName = new Map<string, SystemFontItem>();
 
-  cachedFonts = sorted;
-  return sorted;
+  add(face: SystemFontItem) {
+    const key = face.postScriptName.toLowerCase();
+    const known = this.byName.get(key);
+    // A static file beats the same style inside a variable font: every Adobe version can use it.
+    if (!known || (known.variation && !face.variation)) this.byName.set(key, face);
+  }
+
+  sorted(): SystemFontItem[] {
+    const { compare } = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+    return [...this.byName.values()].sort(
+      (a, b) => compare(a.familyName, b.familyName) || (a.weight ?? 400) - (b.weight ?? 400) || compare(a.displayName, b.displayName)
+    );
+  }
+}
+
+/** Blocking scan, for the dev server and tests. */
+export function scanSystemFontsSync(deps: FontScanDeps): SystemFontItem[] {
+  const fonts = new FontCollection();
+  for (const { file, source } of findFontFiles(deps)) {
+    for (const face of readFontFile(deps, file)) {
+      fonts.add({ ...face, source, filePath: file, fileName: deps.path.basename(file) });
+    }
+  }
+  return fonts.sorted();
+}
+
+/** Same scan in short slices, so the panel stays responsive with thousands of fonts. */
+export async function scanSystemFonts(deps: FontScanDeps): Promise<SystemFontItem[]> {
+  const fonts = new FontCollection();
+  let sliceEnd = Date.now() + 12;
+  for (const { file, source } of findFontFiles(deps)) {
+    for (const face of readFontFile(deps, file)) {
+      fonts.add({ ...face, source, filePath: file, fileName: deps.path.basename(file) });
+    }
+    if (Date.now() > sliceEnd) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      sliceEnd = Date.now() + 12;
+    }
+  }
+  return fonts.sorted();
+}
+
+// --- Search and defaults --------------------------------------------------------------------
+
+const fold = (s: string) =>
+  s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[\s_-]+/g, " ").trim();
+
+const searchKeys = new WeakMap<SystemFontItem, string>();
+function searchKey(font: SystemFontItem): string {
+  let key = searchKeys.get(font);
+  if (key === undefined) {
+    key = ` ${fold(`${font.displayName} ${font.familyName} ${font.styleName ?? ""} ${font.postScriptName}`)}`;
+    searchKeys.set(font, key);
+  }
+  return key;
+}
+
+/** Case- and accent-insensitive; words in any order ("bold cairo"). Best matches first. */
+export function searchFonts(fonts: SystemFontItem[], query: string): SystemFontItem[] {
+  const wanted = fold(query);
+  if (!wanted) return fonts;
+  const terms = wanted.split(" ");
+  const ranked: SystemFontItem[][] = [[], [], []];
+  for (const font of fonts) {
+    const key = searchKey(font);
+    if (!terms.every((term) => key.includes(term))) continue;
+    ranked[key.startsWith(` ${wanted}`) ? 0 : terms.every((term) => key.includes(` ${term}`)) ? 1 : 2].push(font);
+  }
+  return ranked.flat();
+}
+
+export const findFont = (fonts: SystemFontItem[], postScriptName: string | null | undefined) =>
+  postScriptName ? fonts.find((f) => f.postScriptName.toLowerCase() === postScriptName.toLowerCase()) : undefined;
+
+// Bold, highly readable faces that draw both Arabic and Latin, best first.
+const PREFERRED = [
+  "Cairo-Bold", "Cairo-ExtraBold", "Tajawal-Bold", "Tajawal-ExtraBold", "Almarai-Bold", "Almarai-ExtraBold",
+  "IBMPlexSansArabic-Bold", "NotoSansArabic-Bold", "NotoKufiArabic-Bold", "ReadexPro-Bold", "Changa-Bold",
+  "Dubai-Bold", "SegoeUI-Bold", "Tahoma-Bold", "Arial-BoldMT",
+];
+
+/**
+ * The font a caption row will really use. Premiere silently swaps a missing font, or one without
+ * Arabic letters, for a thin fallback; picking the replacement here keeps size and spacing right.
+ */
+export function resolveFont(
+  fonts: SystemFontItem[],
+  requested: string | null | undefined,
+  script: "ar" | "lat"
+): SystemFontItem | undefined {
+  const draws = (f: SystemFontItem | undefined) => f && (script === "ar" ? f.arabic : f.latin);
+  const wanted = findFont(fonts, requested);
+  if (draws(wanted)) return wanted;
+  for (const name of PREFERRED) {
+    const font = findFont(fonts, name);
+    if (draws(font)) return font;
+  }
+  return fonts.find((f) => draws(f) && (f.weight ?? 400) >= 600) || fonts.find(draws);
 }

@@ -20,6 +20,8 @@ export interface SequenceInfoResult {
   outPointSec: number;
   hasInOut: boolean;
   sequenceZeroPointMs: number;
+  frameWidth: number;
+  frameHeight: number;
   tracks: SequenceTrackInfo[];
 }
 
@@ -85,11 +87,16 @@ export interface MogrtTimelineClipInput {
 }
 
 export interface MogrtTimelinePlanInput {
+  /** Set on follow-up batches of a plan: the caption track the first batch started on. */
   baseTrackIndex?: number;
   replacePrevious?: boolean;
   rangeStartSec?: number;
   rangeEndSec?: number;
   maxTrackOffset?: number;
+  /** Extent of the whole plan, when `clips` holds only its first batch. */
+  spanStartSec?: number;
+  spanEndSec?: number;
+  sequenceId?: string;
   clips: MogrtTimelineClipInput[];
 }
 
@@ -182,6 +189,21 @@ function getSequenceZeroPointMs(seq: Sequence): number {
     // ignore
   }
   return 0;
+}
+
+function getFrameSize(seq: Sequence): { width: number; height: number } {
+  try {
+    var w = Number((seq as any).frameSizeHorizontal);
+    var h = Number((seq as any).frameSizeVertical);
+    if (w > 0 && h > 0) return { width: w, height: h };
+    var settings = (seq as any).getSettings();
+    w = Number(settings.videoFrameWidth);
+    h = Number(settings.videoFrameHeight);
+    if (w > 0 && h > 0) return { width: w, height: h };
+  } catch (e) {
+    // fall through to a vertical Reel
+  }
+  return { width: 1080, height: 1920 };
 }
 
 function getSafeInOut(seq: Sequence, durationSec: number) {
@@ -352,6 +374,8 @@ export const getSequenceInfo = (): SequenceInfoResult => {
       outPointSec: 0,
       hasInOut: false,
       sequenceZeroPointMs: 0,
+      frameWidth: 1080,
+      frameHeight: 1920,
       tracks: [],
     };
   }
@@ -360,6 +384,7 @@ export const getSequenceInfo = (): SequenceInfoResult => {
   var durationSec = ticksToSeconds(seq.end);
   var inOut = getSafeInOut(seq, durationSec);
   var zeroPointMs = getSequenceZeroPointMs(seq);
+  var frame = getFrameSize(seq);
 
   var trackList: SequenceTrackInfo[] = [];
   var totalClips = 0;
@@ -404,6 +429,8 @@ export const getSequenceInfo = (): SequenceInfoResult => {
     outPointSec: inOut.outPointSec,
     hasInOut: inOut.hasInOut,
     sequenceZeroPointMs: zeroPointMs,
+    frameWidth: frame.width,
+    frameHeight: frame.height,
     tracks: tracks,
   };
 };
@@ -821,7 +848,7 @@ function findComponentByMatchOrName(
   for (var i = 0; i < comps.numItems; i++) {
     var comp = comps[i];
     if (!comp) continue;
-    var mName = (comp as any).matchName ? String((comp as any).matchName) : "";
+    var mName = String((comp as any).matchName || "").replace(/^AE\./, "");
     var dName = comp.displayName ? String(comp.displayName) : "";
     if (mName === matchName || dName === displayName) {
       return comp;
@@ -830,10 +857,11 @@ function findComponentByMatchOrName(
   return null;
 }
 
+/** `index` is the control's fixed place in Motion / Opacity: names are translated, order is not. */
 function findComponentProp(
   props: ComponentParamCollection,
-  matchName: string,
-  displayName: string
+  displayName: string,
+  index: number
 ): ComponentParam | null {
   if (!props) return null;
   try {
@@ -844,14 +872,31 @@ function findComponentProp(
   }
   for (var j = 0; j < props.numItems; j++) {
     var p = props[j];
-    if (!p) continue;
-    var pm = (p as any).matchName ? String((p as any).matchName) : "";
-    var pd = p.displayName ? String(p.displayName) : "";
-    if (pm === matchName || pd === displayName) {
-      return p;
-    }
+    if (p && String(p.displayName || "") === displayName) return p;
   }
-  return null;
+  return index >= 0 && index < props.numItems ? props[index] : null;
+}
+
+/**
+ * Premiere shrinks an imported graphic whose frame differs from the sequence's (a 1920 px wide one
+ * lands at 56 % on a Reel) by changing the text layer's Scale. Our graphics carry the sequence's
+ * own frame, so this is a safety net. Returns null when the layer was untouched; otherwise puts it
+ * back to 100 % and returns the factor Motion > Scale still has to make up for (normally 1).
+ */
+function restoreTextLayerScale(item: TrackItem): number | null {
+  var text = findComponentByMatchOrName(item, "ADBE Text", "Text");
+  if (!text || !text.properties) return null;
+  try {
+    var scale = findComponentProp(text.properties, "Scale", -1);
+    if (!scale) return null;
+    var current = Number(scale.getValue());
+    if (!(current > 0) || Math.abs(current - 100) < 0.5) return null;
+    scale.setValue(100, false);
+    var after = Number(scale.getValue());
+    return after > 0 ? 100 / after : 1;
+  } catch (e) {
+    return null;
+  }
 }
 
 function addBezierKey(prop: ComponentParam, timeSec: number, val: any) {
@@ -912,23 +957,24 @@ function updateItemMotionAndAnimation(
   scalePercent: number | undefined,
   animationId: string | undefined,
   clipDurSec: number,
-  isNative: boolean
+  isNative: boolean,
+  frameSec: number
 ) {
   var motionComp = findComponentByMatchOrName(item, "ADBE Motion", "Motion");
   var opacityComp = findComponentByMatchOrName(item, "ADBE Opacity", "Opacity");
   if (!motionComp || !motionComp.properties) return;
 
   var props = motionComp.properties;
-  var posProp = findComponentProp(props, "ADBE Position", "Position");
-  var scaleProp = findComponentProp(props, "ADBE Scale", "Scale");
+  var posProp = findComponentProp(props, "Position", 0);
+  var scaleProp = findComponentProp(props, "Scale", 1);
   var opProp =
     opacityComp && opacityComp.properties
-      ? findComponentProp(opacityComp.properties, "ADBE Opacity", "Opacity")
+      ? findComponentProp(opacityComp.properties, "Opacity", 0)
       : null;
 
   var targetX = 0.5;
   if (typeof xPosPercent === "number" && !isNaN(xPosPercent)) {
-    targetX = Math.max(0.08, Math.min(0.92, xPosPercent / 100));
+    targetX = Math.max(0.01, Math.min(0.99, xPosPercent / 100));
   } else if (posProp) {
     try {
       var curPos = posProp.getValue();
@@ -984,12 +1030,16 @@ function updateItemMotionAndAnimation(
   }
 
   if (anim === "bounce") {
+    // One word popping in. Keys sit on whole frames so the peak is really seen, and the first
+    // frame is already partly visible: the word shows on the beat, not a frame after it.
+    var peakSec = Math.max(1, Math.round((0.08 * speedRatio) / frameSec)) * frameSec;
+    var settleSec = peakSec + Math.max(1, Math.round((0.1 * speedRatio) / frameSec)) * frameSec;
     if (scaleProp && typeof (scaleProp as any).setTimeVarying === "function") {
       try {
         (scaleProp as any).setTimeVarying(true);
-        addBezierKey(scaleProp, keyBaseSec, targetScale * 0.45);
-        addBezierKey(scaleProp, keyBaseSec + 0.11 * speedRatio, targetScale * 1.13);
-        addBezierKey(scaleProp, keyBaseSec + 0.21 * speedRatio, targetScale);
+        addBezierKey(scaleProp, keyBaseSec, targetScale * 0.72);
+        addBezierKey(scaleProp, keyBaseSec + peakSec, targetScale * 1.07);
+        addBezierKey(scaleProp, keyBaseSec + settleSec, targetScale);
       } catch (bErr) {
         try {
           scaleProp.setValue(targetScale, false);
@@ -999,8 +1049,8 @@ function updateItemMotionAndAnimation(
     if (opProp && typeof (opProp as any).setTimeVarying === "function") {
       try {
         (opProp as any).setTimeVarying(true);
-        addBezierKey(opProp, keyBaseSec, 0);
-        addBezierKey(opProp, keyBaseSec + 0.08 * speedRatio, 100);
+        addBezierKey(opProp, keyBaseSec, 40);
+        addBezierKey(opProp, keyBaseSec + frameSec, 100);
       } catch (oErr) {}
     }
   } else if (anim === "pop") {
@@ -1099,54 +1149,67 @@ export const applyMogrtsToTimeline = (
   }
 
   var seq = app.project.activeSequence;
+  if (plan.sequenceId && String(seq.sequenceID) !== String(plan.sequenceId)) {
+    var seqMsg = "Another sequence was opened: captions were left as they are.";
+    return {
+      ok: false,
+      appliedCount: 0,
+      baseTrack: 2,
+      heroTrack: 3,
+      errors: [seqMsg],
+      message: seqMsg,
+    };
+  }
   snapClipsToFrames(seq, clips);
+  var frameSec = parseFloat(String((seq as any).timebase)) / TICKS_PER_SECOND;
+  if (!(frameSec > 0.004 && frameSec < 0.2)) frameSec = 1 / 30;
   var minSec = clips[0].startSec;
   var maxSec = clips[0].endSec;
-  var maxTrackOffset = 0;
-  var hasHeroClips = false;
+  var maxTrackOffset = typeof plan.maxTrackOffset === "number" ? plan.maxTrackOffset : 0;
 
   for (var i = 0; i < clips.length; i++) {
     if (clips[i].startSec < minSec) minSec = clips[i].startSec;
     if (clips[i].endSec > maxSec) maxSec = clips[i].endSec;
     var off = typeof clips[i].trackOffset === "number" ? Math.max(0, Math.floor(clips[i].trackOffset)) : 0;
     if (off > maxTrackOffset) maxTrackOffset = off;
-    if (clips[i].isHero || off > 0) {
-      hasHeroClips = true;
-    }
   }
+  if (typeof plan.spanStartSec === "number") minSec = Math.min(minSec, plan.spanStartSec);
+  if (typeof plan.spanEndSec === "number") maxSec = Math.max(maxSec, plan.spanEndSec);
 
   // Safely clear only previous DarijaCap-tagged clips ("[DC] ...") in the target time range on V2+
   var removedCount = 0;
   if (plan.replacePrevious !== false) {
     // Clear the whole transcribed range, so no stale caption survives in a now-silent part of it.
+    // Only the range: a Hero that starts early must not take the captions before it away.
     removedCount = removePreviousDarijaCapClips(
       seq,
-      typeof plan.rangeStartSec === "number" ? Math.min(minSec, plan.rangeStartSec) : minSec,
+      typeof plan.rangeStartSec === "number" ? plan.rangeStartSec : minSec,
       typeof plan.rangeEndSec === "number" ? Math.max(maxSec, plan.rangeEndSec) : maxSec
     );
   }
 
-  var highestOccupied = findHighestOccupiedVideoTrack(seq, minSec, maxSec + IMPORT_TAIL_SEC);
   var baseTrackIdx =
     typeof plan.baseTrackIndex === "number" && plan.baseTrackIndex >= 1
       ? Math.floor(plan.baseTrackIndex)
-      : highestOccupied >= 0
-      ? highestOccupied + 1
-      : 1;
-  var heroTrackIdx = baseTrackIdx + 1;
+      : Math.max(1, findHighestOccupiedVideoTrack(seq, minSec, maxSec + IMPORT_TAIL_SEC) + 1);
   var maxNeededTrackIdx = baseTrackIdx + maxTrackOffset;
 
   // Ensure enough video tracks exist without ever overwriting V1
   var currentTrackCount = seq.videoTracks ? seq.videoTracks.numTracks : 0;
   if (currentTrackCount <= maxNeededTrackIdx) {
-    var missingTracks = maxNeededTrackIdx + 1 - currentTrackCount;
     try {
       app.enableQE();
       var qeApp = (typeof qe !== "undefined" ? qe : null) as any;
       if (qeApp && qeApp.project && typeof qeApp.project.getActiveSequence === "function") {
         var qeSeq = qeApp.project.getActiveSequence();
         if (qeSeq && typeof qeSeq.addTracks === "function") {
-          qeSeq.addTracks(missingTracks, currentTrackCount, 0);
+          // addTracks is undocumented: count what it really added, and ask again while it helps.
+          var countBefore = -1;
+          while (currentTrackCount <= maxNeededTrackIdx && currentTrackCount > countBefore) {
+            countBefore = currentTrackCount;
+            qeSeq.addTracks(maxNeededTrackIdx + 1 - currentTrackCount, currentTrackCount, 0);
+            currentTrackCount = seq.videoTracks.numTracks;
+          }
         }
       }
     } catch (qeErr) {
@@ -1161,6 +1224,7 @@ export const applyMogrtsToTimeline = (
   var heroLocked = 0;
   var baseTotal = 0;
   var baseColored = 0;
+  var checkTextScale = true;
 
   for (var idx = 0; idx < clips.length; idx++) {
     var clip = clips[idx];
@@ -1177,45 +1241,32 @@ export const applyMogrtsToTimeline = (
     var startTicksStr = ticksToString(clip.startSec * TICKS_PER_SECOND);
 
     var item: TrackItem | null = null;
+    var importError = "importMGT returned null";
     try {
       item = seq.importMGT(clip.mogrtPath, startTicksStr, targetTrackIdx, 0);
     } catch (impErr) {
-      errors.push(
-        "importMGT failed on V" +
-          (targetTrackIdx + 1) +
-          " (" +
-          clip.mogrtPath +
-          "): " +
-          String(impErr)
-      );
-      continue;
-    }
-
-    if (
-      !item &&
-      targetTrackIdx >= (seq.videoTracks ? seq.videoTracks.numTracks : 0) &&
-      baseTrackIdx >= 1 &&
-      baseTrackIdx < (seq.videoTracks ? seq.videoTracks.numTracks : 0)
-    ) {
-      try {
-        item = seq.importMGT(clip.mogrtPath, startTicksStr, baseTrackIdx, 0);
-        if (item) {
-          targetTrackIdx = baseTrackIdx;
-        }
-      } catch (fbErr) {
-        // handled below
-      }
+      importError = String(impErr);
     }
 
     if (!item) {
+      // Never on another track instead: it would overwrite a word shown at the same time.
+      var noTrack = targetTrackIdx >= (seq.videoTracks ? seq.videoTracks.numTracks : 0);
       errors.push(
-        "Skipped clip at " +
-          clip.startSec.toFixed(2) +
-          "s on V" +
-          (targetTrackIdx + 1) +
-          ": importMGT returned null (" +
-          clip.mogrtPath +
-          ")."
+        noTrack
+          ? "Premiere could not add video track V" +
+              (targetTrackIdx + 1) +
+              ". Add tracks up to V" +
+              (maxNeededTrackIdx + 1) +
+              " (Sequence > Add Tracks), then apply again."
+          : "Skipped clip at " +
+              clip.startSec.toFixed(2) +
+              "s on V" +
+              (targetTrackIdx + 1) +
+              ": " +
+              importError +
+              " (" +
+              clip.mogrtPath +
+              ")."
       );
       continue;
     }
@@ -1397,14 +1448,22 @@ export const applyMogrtsToTimeline = (
     // Update Motion -> Position (X, Y), Scale, and apply GPU-native entrance keyframes
     try {
       var clipDurSec = Math.max(0.08, clip.endSec - clip.startSec);
+      var scaleFix = 1;
+      if (clipIsNative && checkTextScale) {
+        var restored = restoreTextLayerScale(item);
+        // Every graphic of a plan has the same frame: if one is untouched, they all are.
+        if (restored === null) checkTextScale = false;
+        else scaleFix = restored;
+      }
       updateItemMotionAndAnimation(
         item,
         clip.xPosPercent,
         clip.yPosPercent,
-        typeof clip.scalePercent === "number" ? clip.scalePercent : 90,
+        (typeof clip.scalePercent === "number" ? clip.scalePercent : 90) * scaleFix,
         clip.animationId,
         clipDurSec,
-        clipIsNative
+        clipIsNative,
+        frameSec
       );
     } catch (posErr) {
       errors.push("Motion/animation update failed on clip #" + (idx + 1) + ": " + String(posErr));

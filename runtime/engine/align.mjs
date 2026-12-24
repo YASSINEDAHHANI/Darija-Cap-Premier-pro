@@ -458,7 +458,8 @@ export async function alignWords(int16, texts) {
       }
     }
   }
-  if (!path_) throw new Error('Transcript is too long for this audio segment.');
+  // More text than this audio can hold was made up by the recognizer: report every word as unheard.
+  if (!path_) return words.map((text) => ({ text, startMs: 0, endMs: 0, score: -14 }));
 
   const chunkMs = (int16.length / SAMPLE_RATE) * 1000;
   const raw = words.map((text, w) => {

@@ -65,7 +65,7 @@ export const HeaderShell: React.FC<HeaderShellProps> = ({
               strokeLinecap="round"
             />
           </svg>
-          <span className="font-title text-brand-title text-on-surface tracking-tight">
+          <span className="font-title text-brand-title text-on-surface tracking-tight max-[410px]:hidden">
             {t.brand}
           </span>
           {sequenceName && (

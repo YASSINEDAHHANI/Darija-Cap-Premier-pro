@@ -24,6 +24,7 @@ export interface NativeStyleSpec {
   accentColor: string;
   defaultFillHex: string;
   defaultFontPostScript: string;
+  /** In sequence pixels on a 1080 px wide frame. Outline and shadow are drawn for this size. */
   defaultFontSize: number;
   fauxBold: boolean;
   fauxItalic: boolean;
@@ -44,6 +45,8 @@ export interface NativeStyleSpec {
   cssStroke?: string;
 }
 
+// Every caption word is its own clip: a shadow has to fade out before it reaches the next word,
+// about 30 px away, or it would dim that word's letters.
 export const NATIVE_BASE_STYLES: NativeStyleSpec[] = [
   {
     id: "native-clean-shadow",
@@ -54,7 +57,7 @@ export const NATIVE_BASE_STYLES: NativeStyleSpec[] = [
     accentColor: "#FFFFFF",
     defaultFillHex: "#FFFFFF",
     defaultFontPostScript: "Cairo-Bold",
-    defaultFontSize: 102,
+    defaultFontSize: 145,
     fauxBold: false,
     fauxItalic: false,
     strokeVisible: false,
@@ -65,9 +68,9 @@ export const NATIVE_BASE_STYLES: NativeStyleSpec[] = [
     shadowHex: "#000000",
     shadowAngle: 135,
     shadowOffset: 6,
-    shadowSize: 4,
-    shadowBlur: 34,
-    shadowOpacity: 88,
+    shadowSize: 3,
+    shadowBlur: 32,
+    shadowOpacity: 85,
     tracking: 0,
     cssGlow: "0 4px 16px rgba(0,0,0,0.85)",
   },
@@ -80,20 +83,20 @@ export const NATIVE_BASE_STYLES: NativeStyleSpec[] = [
     accentColor: "#E2E8F0",
     defaultFillHex: "#FFFFFF",
     defaultFontPostScript: "Cairo-Bold",
-    defaultFontSize: 102,
+    defaultFontSize: 145,
     fauxBold: false,
     fauxItalic: false,
     strokeVisible: true,
     strokeHex: "#09090B",
-    strokeWidth: 10,
+    strokeWidth: 14,
     fillOverStroke: true,
     shadowVisible: true,
     shadowHex: "#000000",
     shadowAngle: 135,
     shadowOffset: 4,
-    shadowSize: 2,
-    shadowBlur: 20,
-    shadowOpacity: 72,
+    shadowSize: 0,
+    shadowBlur: 18,
+    shadowOpacity: 70,
     tracking: 0,
     cssStroke: "2px #09090B",
     cssGlow: "0 3px 10px rgba(0,0,0,0.75)",
@@ -107,7 +110,7 @@ export const NATIVE_BASE_STYLES: NativeStyleSpec[] = [
     accentColor: "#94A3B8",
     defaultFillHex: "#FFFFFF",
     defaultFontPostScript: "Cairo-Bold",
-    defaultFontSize: 102,
+    defaultFontSize: 145,
     fauxBold: false,
     fauxItalic: false,
     strokeVisible: false,
@@ -118,9 +121,9 @@ export const NATIVE_BASE_STYLES: NativeStyleSpec[] = [
     shadowHex: "#000000",
     shadowAngle: 135,
     shadowOffset: 0,
-    shadowSize: 16,
-    shadowBlur: 56,
-    shadowOpacity: 94,
+    shadowSize: 8,
+    shadowBlur: 40,
+    shadowOpacity: 90,
     tracking: 0,
     cssGlow: "0 0 22px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.85)",
   },
@@ -133,7 +136,7 @@ export const NATIVE_BASE_STYLES: NativeStyleSpec[] = [
     accentColor: "#CBD5E1",
     defaultFillHex: "#FFFFFF",
     defaultFontPostScript: "Cairo-Bold",
-    defaultFontSize: 100,
+    defaultFontSize: 145,
     fauxBold: false,
     fauxItalic: false,
     strokeVisible: false,
@@ -143,10 +146,10 @@ export const NATIVE_BASE_STYLES: NativeStyleSpec[] = [
     shadowVisible: true,
     shadowHex: "#000000",
     shadowAngle: 135,
-    shadowOffset: 2,
+    shadowOffset: 3,
     shadowSize: 0,
-    shadowBlur: 10,
-    shadowOpacity: 38,
+    shadowBlur: 12,
+    shadowOpacity: 45,
     tracking: 0,
     cssGlow: "0 2px 6px rgba(0,0,0,0.4)",
   },
@@ -162,19 +165,19 @@ export const NATIVE_HERO_STYLES: NativeStyleSpec[] = [
     accentColor: "#FBBF24",
     defaultFillHex: "#FBBF24",
     defaultFontPostScript: "Cairo-Black",
-    defaultFontSize: 124,
+    defaultFontSize: 176,
     fauxBold: false,
     fauxItalic: false,
     strokeVisible: true,
     strokeHex: "#451A03",
-    strokeWidth: 4,
+    strokeWidth: 6,
     fillOverStroke: true,
     shadowVisible: true,
     shadowHex: "#D97706",
     shadowAngle: 135,
     shadowOffset: 0,
-    shadowSize: 11,
-    shadowBlur: 52,
+    shadowSize: 15,
+    shadowBlur: 72,
     shadowOpacity: 92,
     tracking: 0,
     cssGlow: "0 0 22px rgba(245,158,11,0.85), 0 3px 10px rgba(0,0,0,0.7)",
@@ -188,7 +191,7 @@ export const NATIVE_HERO_STYLES: NativeStyleSpec[] = [
     accentColor: "#C084FC",
     defaultFillHex: "#C084FC",
     defaultFontPostScript: "Cairo-Black",
-    defaultFontSize: 124,
+    defaultFontSize: 176,
     fauxBold: false,
     fauxItalic: false,
     strokeVisible: false,
@@ -199,8 +202,8 @@ export const NATIVE_HERO_STYLES: NativeStyleSpec[] = [
     shadowHex: "#7C3AED",
     shadowAngle: 135,
     shadowOffset: 0,
-    shadowSize: 14,
-    shadowBlur: 60,
+    shadowSize: 20,
+    shadowBlur: 84,
     shadowOpacity: 96,
     tracking: 0,
     cssGlow: "0 0 24px rgba(139,92,246,0.95), 0 0 10px rgba(192,132,252,0.8)",
@@ -214,7 +217,7 @@ export const NATIVE_HERO_STYLES: NativeStyleSpec[] = [
     accentColor: "#34D399",
     defaultFillHex: "#34D399",
     defaultFontPostScript: "Cairo-Black",
-    defaultFontSize: 124,
+    defaultFontSize: 176,
     fauxBold: false,
     fauxItalic: false,
     strokeVisible: false,
@@ -225,8 +228,8 @@ export const NATIVE_HERO_STYLES: NativeStyleSpec[] = [
     shadowHex: "#059669",
     shadowAngle: 135,
     shadowOffset: 0,
-    shadowSize: 12,
-    shadowBlur: 52,
+    shadowSize: 17,
+    shadowBlur: 72,
     shadowOpacity: 92,
     tracking: 0,
     cssGlow: "0 0 22px rgba(16,185,129,0.9), 0 3px 10px rgba(0,0,0,0.65)",
@@ -240,19 +243,19 @@ export const NATIVE_HERO_STYLES: NativeStyleSpec[] = [
     accentColor: "#FF7A1A",
     defaultFillHex: "#FF7A1A",
     defaultFontPostScript: "Cairo-Black",
-    defaultFontSize: 124,
+    defaultFontSize: 176,
     fauxBold: false,
     fauxItalic: false,
     strokeVisible: true,
     strokeHex: "#431407",
-    strokeWidth: 4,
+    strokeWidth: 6,
     fillOverStroke: true,
     shadowVisible: true,
     shadowHex: "#EA580C",
     shadowAngle: 135,
     shadowOffset: 0,
-    shadowSize: 12,
-    shadowBlur: 54,
+    shadowSize: 17,
+    shadowBlur: 76,
     shadowOpacity: 92,
     tracking: 0,
     cssGlow: "0 0 24px rgba(249,115,22,0.9), 0 3px 10px rgba(0,0,0,0.7)",
@@ -266,7 +269,7 @@ export const NATIVE_HERO_STYLES: NativeStyleSpec[] = [
     accentColor: "#F472B6",
     defaultFillHex: "#FDF2F8",
     defaultFontPostScript: "PlayfairDisplay-BoldItalic",
-    defaultFontSize: 128,
+    defaultFontSize: 176,
     fauxBold: false,
     fauxItalic: true,
     strokeVisible: false,
@@ -276,9 +279,9 @@ export const NATIVE_HERO_STYLES: NativeStyleSpec[] = [
     shadowVisible: true,
     shadowHex: "#EC4899",
     shadowAngle: 135,
-    shadowOffset: 4,
-    shadowSize: 8,
-    shadowBlur: 44,
+    shadowOffset: 6,
+    shadowSize: 11,
+    shadowBlur: 62,
     shadowOpacity: 85,
     tracking: 0,
     cssGlow: "0 0 18px rgba(236,72,153,0.75), 0 3px 10px rgba(0,0,0,0.75)",
@@ -303,7 +306,13 @@ export interface NativeMogrtMaterializeOptions {
   fillHex?: string;
   shadowHex?: string;
   fontPostScript?: string;
+  /** Sequence pixels. */
   fontSize?: number;
+  /** Height of a tall letter in sequence pixels: centres the text on the clip's position. */
+  letterHeight?: number;
+  /** Frame of the sequence the graphic is made for. */
+  frameWidth?: number;
+  frameHeight?: number;
   isRTL: boolean;
   defaultText?: string;
 }
@@ -601,23 +610,38 @@ export function buildNativeMogrtBytes(
       : style.defaultFontPostScript;
   const fontSize = Math.max(
     40,
-    Math.min(260, Math.round(opts.fontSize ?? style.defaultFontSize))
+    Math.min(600, Math.round(opts.fontSize ?? style.defaultFontSize))
   );
+  // Premiere shrinks a graphic whose frame is wider than the sequence's: the stock 1920 px frame
+  // turned every caption into 56 % of its size on a 1080 px Reel. So use the sequence's own frame.
+  const frameWidth = Math.round(opts.frameWidth || 1080);
+  const frameHeight = Math.round(opts.frameHeight || 1920);
+  // Position is the text's baseline; lower it by half a letter so the clip scales about its middle.
+  const letterHeight = opts.letterHeight || fontSize * 0.7;
+  const baselineY = Number((0.5 + letterHeight / 2 / frameHeight).toFixed(5));
+  const k = fontSize / style.defaultFontSize;
+  const scaled = (px: number) => Math.round(px * k);
+  const strokeWidth = scaled(style.strokeWidth);
+  const shadowBlur = scaled(style.shadowBlur);
+  const shadowSize = scaled(style.shadowSize);
+  const shadowOffset = scaled(style.shadowOffset);
   const defaultText = opts.defaultText || style.previewWord || "Caption";
 
   const cacheSignature = JSON.stringify({
-    v: 3,
+    v: 4,
+    frame: [frameWidth, frameHeight],
+    baselineY,
     id: style.id,
     text: defaultText,
     fillHex: fillHex.toUpperCase(),
     shadowHex: shadowHex.toUpperCase(),
     strokeVisible: style.strokeVisible,
     strokeHex: style.strokeHex.toUpperCase(),
-    strokeWidth: style.strokeWidth,
+    strokeWidth,
     shadowVisible: style.shadowVisible,
-    shadowBlur: style.shadowBlur,
-    shadowSize: style.shadowSize,
-    shadowOffset: style.shadowOffset,
+    shadowBlur,
+    shadowSize,
+    shadowOffset,
     shadowOpacity: style.shadowOpacity,
     fauxBold: style.fauxBold,
     fauxItalic: style.fauxItalic,
@@ -641,11 +665,11 @@ export function buildNativeMogrtBytes(
     mLigatures: true, // Keep Arabic cursive ligatures connected
     mRTL: Boolean(opts.isRTL),
     mShadowAngle: style.shadowAngle,
-    mShadowBlur: style.shadowBlur,
+    mShadowBlur: shadowBlur,
     mShadowColor: hexToRgbInt(shadowHex, 0x000000),
-    mShadowOffset: style.shadowOffset,
+    mShadowOffset: shadowOffset,
     mShadowOpacity: style.shadowOpacity,
-    mShadowSize: style.shadowSize,
+    mShadowSize: shadowSize,
     mShadowVisible: style.shadowVisible,
     mStyleSheet: {
       mBaselineOption: { mParamValues: [[0, 0]] },
@@ -661,7 +685,7 @@ export function buildNativeMogrtBytes(
       mKerning: { mParamValues: [[0, 0]] },
       mStrokeColor: { mParamValues: [[0, hexToRgbInt(style.strokeHex, 0x000000)]] },
       mStrokeVisible: { mParamValues: [[0, style.strokeVisible]] },
-      mStrokeWidth: { mParamValues: [[0, style.strokeWidth]] },
+      mStrokeWidth: { mParamValues: [[0, strokeWidth]] },
       mText: defaultText,
       mTracking: { mParamValues: [[0, style.tracking]] },
       mTsumi: { mParamValues: [[0, 0]] },
@@ -690,11 +714,12 @@ export function buildNativeMogrtBytes(
     /(<ArbVideoComponentParam[\s\S]*?<Name>Source Text<\/Name>[\s\S]*?<StartKeyframeValue\s+Encoding="base64"\s+BinaryHash=")[^"]*(">)[\s\S]*?(<\/StartKeyframeValue>)/,
     `$1${binaryHash}$2${b64Value}$3`
   );
-  // Center the text layer cleanly at (0.5, 0.52) so Motion->Position controls exact screen Y
+  // Centre the text in its frame so Motion > Position is exactly where it shows on screen
   xml = xml.replace(
     /(<PointComponentParam[\s\S]*?<Name>Position<\/Name>[\s\S]*?<StartKeyframe>)-91445760000000000,[^<]+(<\/StartKeyframe>)/,
-    `$1-91445760000000000,0.5,0.52,0,0,0,0,0,0,5,4,0,0,0,0$2`
+    `$1-91445760000000000,0.5,${baselineY},0,0,0,0,0,0,5,4,0,0,0,0$2`
   );
+  xml = xml.replace(/<FrameRect>[^<]*<\/FrameRect>/g, `<FrameRect>0,0,${frameWidth},${frameHeight}</FrameRect>`);
 
   const enc = new TextEncoder();
   const gzippedPrproj = new Uint8Array(zlibMod.gzipSync(enc.encode(xml)));
@@ -735,6 +760,9 @@ export function buildNativeMogrtBytes(
   def.usedFontsLocalized = {
     en_US: [fontPs],
   };
+  for (const info of Object.values<any>(def.sourceInfoLocalized || {})) {
+    if (info?.framesize?.size) info.framesize.size = { x: frameWidth, y: frameHeight };
+  }
 
   const defBytes = enc.encode(JSON.stringify(def, null, 2));
 

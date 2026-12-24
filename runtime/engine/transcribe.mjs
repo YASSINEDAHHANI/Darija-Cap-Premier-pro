@@ -10,25 +10,27 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { alignerDevice, alignWords, energyEnvelope, isAlignerInstalled, releaseAligner } from './align.mjs';
-import { isFihriaInstalled, openFihria, whisperTranscribe } from './asr.mjs';
+import { isFihriaInstalled, mergeReadings, openFihria, textOfReading, whisperTranscribe } from './asr.mjs';
 import {
   applyBrandKeywords,
   applyLoanwordDictionary,
   assignHeroStyles,
   fixDarijaWordSpelling,
+  FRENCH_IN_ARABIC_LETTERS,
   readWavInt16Samples,
   sanitizeStrayArabiziDigits,
+  STARTER_LOANWORD_DICTIONARY,
   transliterateDarijaWord,
 } from './darija-utils.mjs';
-import { buildCaptions, coreOf, resolvePacingProfile, segmentWords } from './segment.mjs';
+import { buildCaptions, coreOf, dropHesitationMark, resolvePacingProfile, segmentWords } from './segment.mjs';
 
 const RUNTIME_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VAD_CLI = path.join(RUNTIME_ROOT, 'bin', 'whisper', 'whisper-vad-speech-segments.exe');
 const VAD_MODEL = path.join(RUNTIME_ROOT, 'models', 'ggml-silero-v6.2.0.bin');
 const RATE = 16000;
 
-const TARGET_CHUNK_MS = 14000;
-const MAX_CHUNK_MS = 24000;
+const CHUNKS = { targetMs: 14000, maxMs: 24000 };
+const SHORT_CHUNKS = { targetMs: 6000, maxMs: 12000 };
 const CHUNK_PAD_MS = 160;
 const NATURAL_CUT_MS = 650;
 const UNHEARD_WORD_SCORE = -8.5; // no acoustic trace of the word at all
@@ -37,6 +39,7 @@ const RECOVERED_SCORE = -5;
 const RECOVERED_LONE_SCORE = -2.5;
 const UNHEARD_CHUNK_SCORE = -7;
 const MIN_MISSED_SPEECH_MS = 600;
+const NO_ROOM_MS = 60; // nobody says a word this fast; real repeats ("لا لا") last twice as long or more
 
 function resolveMediaBinary(name) {
   const exe = `${name}.exe`;
@@ -102,37 +105,37 @@ function energyRegions(pcm, startMs, endMs, mergeMs) {
   return regions.filter((r) => r.endMs - r.startMs >= 80);
 }
 
-/** Group speech into recognizer-sized chunks, always cutting inside silence when there is any. */
-export function planChunks(regions, pcm, durationMs) {
+/** Cut non-stop speech at its quietest moments into pieces the recognizer can take. */
+function splitLongSpeech({ startMs, endMs }, pcm, maxMs = CHUNKS.maxMs) {
   const pieces = [];
-  for (const r of regions) {
-    let { startMs } = r;
-    while (r.endMs - startMs > MAX_CHUNK_MS) {
-      const from = startMs + 10000;
-      const { db } = energyEnvelope(slicePcm(pcm, from, from + 9000));
-      let low = Infinity;
-      let at = 0;
-      for (let i = 10; i < db.length - 10; i++) {
-        let sum = 0;
-        for (let k = -8; k <= 8; k++) sum += db[i + k];
-        if (sum < low) {
-          low = sum;
-          at = i;
-        }
+  while (endMs - startMs > maxMs) {
+    const from = startMs + maxMs * 0.4;
+    const { db } = energyEnvelope(slicePcm(pcm, from, from + maxMs * 0.4));
+    let low = Infinity;
+    let at = 0;
+    for (let i = 10; i < db.length - 10; i++) {
+      let sum = 0;
+      for (let k = -8; k <= 8; k++) sum += db[i + k];
+      if (sum < low) {
+        low = sum;
+        at = i;
       }
-      pieces.push({ startMs, endMs: from + at * 10, hardCut: true });
-      startMs = from + at * 10;
     }
-    pieces.push({ startMs, endMs: r.endMs });
+    pieces.push({ startMs, endMs: from + at * 10, hardCut: true });
+    startMs = from + at * 10;
   }
+  return [...pieces, { startMs, endMs }];
+}
 
+/** Group speech into recognizer-sized chunks, always cutting inside silence when there is any. */
+export function planChunks(regions, pcm, durationMs, { targetMs, maxMs } = CHUNKS) {
   const groups = [];
-  for (const p of pieces) {
+  for (const p of regions.flatMap((r) => splitLongSpeech(r, pcm, maxMs))) {
     const cur = groups[groups.length - 1];
     const gap = cur ? p.startMs - cur.endMs : Infinity;
     const merged = cur ? p.endMs - cur.startMs : Infinity;
-    const roomy = merged <= TARGET_CHUNK_MS && gap < 2000;
-    const tightJoin = merged <= MAX_CHUNK_MS && gap < NATURAL_CUT_MS;
+    const roomy = merged <= targetMs && gap < 2000;
+    const tightJoin = merged <= maxMs && gap < NATURAL_CUT_MS;
     if (cur && !cur.hardCut && (roomy || tightJoin)) {
       cur.endMs = p.endMs;
       cur.hardCut = p.hardCut;
@@ -150,13 +153,25 @@ export function planChunks(regions, pcm, durationMs) {
   });
 }
 
+/** The speech of one chunk in shorter pieces. */
+function shortPieces(chunk, regions, pcm) {
+  const inside = regions
+    .map((r) => ({ startMs: Math.max(r.startMs, chunk.startMs), endMs: Math.min(r.endMs, chunk.endMs) }))
+    .filter((r) => r.endMs > r.startMs);
+  return planChunks(inside, pcm, chunk.endMs, SHORT_CHUNKS).map((p) => ({ ...p, startMs: Math.max(p.startMs, chunk.startMs) }));
+}
+
 // Subtitle credits that Whisper-family models invent over silence or music.
 const STOCK_HALLUCINATION =
   /نانسي قنقر|اشتركوا? في القناة|ترجمة\s*[:و]|sous-titr(?:es|age).*(?:amara|soustitreur|radio-canada|st'? ?501)|amara\.org|thanks? (?:you )?for watching|merci d'avoir regardé/i;
 
+// "الـ pack", "فال mobile", "للـ office": an article written apart from its French noun.
+const LONE_ARTICLE = /(?<!\S)(?:([وفب]?)ا|(ل))ل(?:ـ+(?=[\s.,،؟!…]|$)|(?=\s+[A-Za-zÀ-ÿ]))/g;
+
 /**
  * Text -> display tokens. A token never mixes scripts: a Darija prefix glued to a French word
  * ("بséance", "الpack") is separated so each on-screen clip can stay purely RTL or LTR.
+ * An article left alone by that means nothing on screen: it goes, but keeps its "و", "فـ", "بـ", "لـ".
  */
 export function tokenize(text) {
   return text
@@ -167,11 +182,10 @@ export function tokenize(text) {
     .replace(/(\d)(?=[\u0621-\u064A])/g, '$1 ')
     .replace(/([\u0621-\u064A])(?=\d)/g, '$1 ')
     .replace(/(\d)\s+(?=\d{3}(?!\d))/g, '$1')
+    .replace(LONE_ARTICLE, (_, prefix, to) => (prefix === 'و' ? 'و' : prefix || to ? `${prefix || to}ـ` : ''))
     .split(/\s+/)
     .reduce((out, tok) => {
       if (!tok) return out;
-      // The bare article "ال" before a Latin word has no spoken form of its own.
-      if (/^[A-Za-zÀ-ÿ]/.test(tok) && out.at(-1) === 'ال') out.pop();
       if (coreOf(tok)) out.push(tok);
       else if (out.length && /^[.,،؛:!?؟…%€$]+$/.test(tok)) out[out.length - 1] += tok;
       return out;
@@ -189,24 +203,38 @@ function cleanTokens(text, { language, whisper, fixSpelling, customDictionary, b
   let words = tokenize(text).map((t) => ({ text: t, startMs: 0, endMs: 0 }));
   if (language === 'darija') {
     if (whisper && fixSpelling) words = words.map((w) => ({ ...w, text: fixDarijaWordSpelling(w.text) }));
-    if (whisper || Object.keys(customDictionary).length > 0) {
-      words = applyLoanwordDictionary(words, customDictionary, brandKeywords);
-    }
+    const known = whisper ? STARTER_LOANWORD_DICTIONARY : FRENCH_IN_ARABIC_LETTERS;
+    words = applyLoanwordDictionary(words, { ...known, ...customDictionary }, brandKeywords);
   }
-  return applyBrandKeywords(words, brandKeywords).map((w) => w.text);
+  return applyBrandKeywords(words, brandKeywords).map((w) => dropHesitationMark(matchPunctuation(w.text)));
 }
 
-async function timeWords(pcm, chunk, tokens) {
-  const aligned = await alignWords(slicePcm(pcm, chunk.startMs, chunk.endMs), tokens);
+/** Separates the words that the audio confirms from those the model made up. */
+export function keepHeard(aligned) {
   const mean = aligned.reduce((s, w) => s + w.score, 0) / (aligned.length || 1);
   if (mean < UNHEARD_CHUNK_SCORE) return { kept: [], dropped: aligned.map((w) => w.text) };
   const kept = [];
   const dropped = [];
+  const lasts = (w) => w.endMs - w.startMs;
   for (const w of aligned) {
-    if (w.score < UNHEARD_WORD_SCORE) dropped.push(w.text);
-    else kept.push({ ...w, startMs: Math.round(chunk.startMs + w.startMs), endMs: Math.round(chunk.startMs + w.endMs) });
+    const before = kept[kept.length - 1];
+    if (w.score < UNHEARD_WORD_SCORE) {
+      dropped.push(w.text);
+    } else if (before && coreOf(before.text) === coreOf(w.text) && Math.min(lasts(before), lasts(w)) < NO_ROOM_MS) {
+      // Written twice but said once: one word, with the time of both.
+      kept[kept.length - 1] = { ...w, startMs: before.startMs };
+      dropped.push(before.text);
+    } else {
+      kept.push(w);
+    }
   }
   return { kept, dropped };
+}
+
+async function timeWords(pcm, chunk, tokens) {
+  const { kept, dropped } = keepHeard(await alignWords(slicePcm(pcm, chunk.startMs, chunk.endMs), tokens));
+  const inFile = (ms) => Math.round(chunk.startMs + ms);
+  return { dropped, kept: kept.map((w) => ({ ...w, startMs: inFile(w.startMs), endMs: inFile(w.endMs) })) };
 }
 
 /** Speech the recognizer skipped: voiced regions that no aligned word covers. */
@@ -280,29 +308,38 @@ export async function transcribeDarija(inputMediaPath, options = {}) {
 
     t = performance.now();
     let detectedLanguage = language;
-    let transcribeSlices;
+    let transcribeSpans;
     if (useFihria && chunks.length > 0) {
       notify('Loading Darija model...');
-      recognizer = await openFihria();
-      transcribeSlices = async (slices, label) => {
+      recognizer = await openFihria({ keywords: brandKeywords });
+      const read = (span, options) => recognizer.read(slicePcm(pcm, span.startMs, span.endMs), options);
+      transcribeSpans = async (spans, label, { twice = false, ...options } = {}) => {
         const texts = [];
-        for (const [i, slice] of slices.entries()) {
-          notify(label, `${i + 1}/${slices.length}`);
-          texts.push(await recognizer.transcribe(slice));
+        for (const [i, span] of spans.entries()) {
+          notify(label, `${i + 1}/${spans.length}`);
+          let words = await read(span, options);
+          // Heard again in shorter pieces, the model makes other mistakes: the surer reading wins.
+          const pieces = twice ? shortPieces(span, regions, pcm) : [];
+          if (pieces.length > 1) {
+            const again = [];
+            for (const piece of pieces) again.push(...(await read(piece, options)));
+            words = mergeReadings(words, again);
+          }
+          texts.push(textOfReading(words));
         }
         return texts;
       };
     } else {
-      transcribeSlices = async (slices, label) => {
-        if (slices.length === 0) return [];
-        notify(label, `${slices.length}`);
-        const out = whisperTranscribe(slices, { language, tmpDir });
+      transcribeSpans = async (spans, label) => {
+        if (spans.length === 0) return [];
+        notify(label, `${spans.length}`);
+        const out = whisperTranscribe(spans.map((s) => slicePcm(pcm, s.startMs, s.endMs)), { language, tmpDir });
         detectedLanguage = out.detectedLanguage ?? detectedLanguage;
         return out.texts;
       };
     }
 
-    const texts = await transcribeSlices(chunks.map((c) => slicePcm(pcm, c.startMs, c.endMs)), 'Transcribing...');
+    const texts = await transcribeSpans(chunks, 'Transcribing...', { twice: true });
     lap('recognition', t);
 
     t = performance.now();
@@ -322,11 +359,11 @@ export async function transcribeDarija(inputMediaPath, options = {}) {
     }
 
     // Second chance for speech that produced no words (quick phrases next to a pause).
-    const missed = findMissedSpeech(words, regions).map((m) => ({
-      startMs: Math.max(0, m.startMs - 80),
-      endMs: Math.min(durationMs, m.endMs + 80),
-    }));
-    const recoveredTexts = await transcribeSlices(missed.map((m) => slicePcm(pcm, m.startMs, m.endMs)), 'Checking gaps...');
+    const missed = findMissedSpeech(words, regions)
+      .flatMap((m) => splitLongSpeech(m, pcm))
+      .map((m) => ({ startMs: Math.max(0, m.startMs - 80), endMs: Math.min(durationMs, m.endMs + 80) }));
+    // Without the keywords: a noise must not turn into a brand name.
+    const recoveredTexts = await transcribeSpans(missed, 'Checking gaps...', { useContext: false });
     const recovered = [];
     for (const [i, m] of missed.entries()) {
       const placed = await place(m, recoveredTexts[i]);

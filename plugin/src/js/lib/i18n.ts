@@ -90,6 +90,15 @@ export interface TranslationDict {
     sameAsBase: string;
     searchFonts: string;
     noFontsMatch: string;
+    fontsFound: string;
+    fontLoading: string;
+    fontRescan: string;
+    fontArabic: string;
+    fontAuto: string;
+    fontAutoHint: string;
+    fontExact: string;
+    fontMissing: string;
+    fontNoArabic: string;
     srt: string;
     applyModeMogrts: string;
     applyModeSubtitles: string;
@@ -196,13 +205,22 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDict> = {
       stacked: "Stacked",
       alternating: "Alternating",
       stackGap: "Stack Gap",
-      typography: "Typography",
+      typography: "Fonts",
       baseFont: "Base Font",
       heroFont: "Hero Font",
-      mogrtDefault: "MOGRT Default",
+      mogrtDefault: "Effect's own font",
       sameAsBase: "Same as Base",
       searchFonts: "Search fonts...",
       noFontsMatch: "No matching fonts found.",
+      fontsFound: "fonts available",
+      fontLoading: "Reading fonts...",
+      fontRescan: "Look for newly added fonts",
+      fontArabic: "Arabic",
+      fontAuto: "Automatic",
+      fontAutoHint: "Best bold Arabic + Latin font on this PC",
+      fontExact: "Use exact PostScript name:",
+      fontMissing: "is not installed. Using",
+      fontNoArabic: "has no Arabic letters. Arabic words use",
       srt: "SRT",
       applyModeMogrts: "MOGRTs",
       applyModeSubtitles: "Subtitles",
@@ -312,13 +330,22 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDict> = {
       stacked: "Empilé",
       alternating: "Alterné",
       stackGap: "Écart empilé",
-      typography: "Typographie",
+      typography: "Polices",
       baseFont: "Police Base",
       heroFont: "Police Hero",
-      mogrtDefault: "Défaut MOGRT",
+      mogrtDefault: "Police de l'effet",
       sameAsBase: "Identique Base",
       searchFonts: "Rechercher police...",
       noFontsMatch: "Aucune police trouvée.",
+      fontsFound: "polices disponibles",
+      fontLoading: "Lecture des polices...",
+      fontRescan: "Chercher les polices ajoutées",
+      fontArabic: "Arabe",
+      fontAuto: "Automatique",
+      fontAutoHint: "Meilleure police grasse arabe + latin du PC",
+      fontExact: "Utiliser le nom PostScript exact :",
+      fontMissing: "n'est pas installée. Remplacée par",
+      fontNoArabic: "n'a pas de lettres arabes. Mots arabes en",
       srt: "SRT",
       applyModeMogrts: "MOGRTs",
       applyModeSubtitles: "Sous-titres",
@@ -432,10 +459,19 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDict> = {
       typography: "الخطوط",
       baseFont: "خط الأساس",
       heroFont: "خط Hero",
-      mogrtDefault: "خط MOGRT الافتراضي",
+      mogrtDefault: "خط التأثير نفسه",
       sameAsBase: "نفس خط الأساس",
       searchFonts: "ابحث عن خط...",
       noFontsMatch: "لا توجد خطوط مطابقة.",
+      fontsFound: "خط متوفر",
+      fontLoading: "جاري قراءة الخطوط...",
+      fontRescan: "البحث عن خطوط جديدة",
+      fontArabic: "عربي",
+      fontAuto: "تلقائي",
+      fontAutoHint: "أفضل خط عريض عربي ولاتيني على الجهاز",
+      fontExact: "استعمل اسم PostScript بالضبط:",
+      fontMissing: "غير مثبت. البديل:",
+      fontNoArabic: "بدون حروف عربية. الكلمات العربية بخط",
       srt: "SRT",
       applyModeMogrts: "MOGRTs",
       applyModeSubtitles: "الترجمة SRT",

@@ -17,7 +17,8 @@ import type {
   TimelineAudioClipsResult,
 } from "../types/darijacap";
 import { deriveGradientPair } from "./colorUtils";
-import { scanSystemFontsFromDisk } from "./fontScanner";
+import type { ReadFontFile } from "./captionFonts";
+import { scanSystemFonts } from "./fontScanner";
 import {
   applyClientHeroDensity,
   groupWordsForPreview,
@@ -164,26 +165,36 @@ export async function fetchPresetCatalog(): Promise<PresetCatalog> {
   }
 }
 
+/** Every font Premiere can use on this PC. The panel stays responsive while they are read. */
 export async function fetchSystemFonts(): Promise<SystemFontItem[]> {
-  if (isCepEnvironment()) {
-    try {
-      const env =
-        typeof process !== "undefined" && process.env
-          ? process.env
-          : { WINDIR: "C:\\Windows" };
-      return scanSystemFontsFromDisk(fs, path, env);
-    } catch {
-      return [];
-    }
-  }
   try {
+    if (isCepEnvironment()) {
+      return await scanSystemFonts({
+        fs,
+        path,
+        env: process.env,
+        homeDir: os.homedir(),
+        spawnSync: child_process.spawnSync,
+      });
+    }
     const res = await fetch("/__fonts", { cache: "no-store" });
-    if (!res.ok) return [];
-    return (await res.json()) as SystemFontItem[];
-  } catch {
+    return res.ok ? ((await res.json()) as SystemFontItem[]) : [];
+  } catch (err) {
+    console.warn("[DarijaCap] Font scan failed:", err);
     return [];
   }
 }
+
+export const readFontFile: ReadFontFile = async (font) => {
+  if (!isCepEnvironment()) {
+    const res = await fetch(`/__fonts/file/${encodeURIComponent(font.postScriptName)}`);
+    if (!res.ok) throw new Error(`No file for ${font.postScriptName}`);
+    return res.arrayBuffer();
+  }
+  if (!font.filePath) throw new Error(`No file for ${font.postScriptName}`);
+  const bytes = fs.readFileSync(font.filePath);
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+};
 
 export interface WavExtractionDebugSummary {
   effectiveStartSec: number;
@@ -714,6 +725,10 @@ export function materializeNativePlanMogrts(
           fillHex: clip.colorHex1 || style.defaultFillHex,
           shadowHex: clip.shadowHex || style.shadowHex,
           fontPostScript: clip.fontPostScriptName || style.defaultFontPostScript,
+          fontSize: clip.fontSizePx,
+          letterHeight: clip.letterHeightPx,
+          frameWidth: plan.frameWidth,
+          frameHeight: plan.frameHeight,
           isRTL: Boolean(clip.isRTL),
           defaultText: clip.text,
         },

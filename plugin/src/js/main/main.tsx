@@ -13,6 +13,7 @@ import {
   isCepEnvironment,
   loadPresetCatalog,
   materializeNativePlanMogrts,
+  readFontFile,
   runTranscriptionEngine,
   writeExportArtifacts,
 } from "../lib/audioExtractor";
@@ -22,7 +23,12 @@ import {
   fetchSequenceInfo,
   fetchTimelineAudioClips,
 } from "../lib/premiereBridge";
-import { buildMogrtTimelinePlan } from "../lib/mogrtPlanner";
+import { FONT_AUTO, FONT_SAME_AS_BASE, prepareCaptionFonts } from "../lib/captionFonts";
+import {
+  buildMogrtTimelinePlan,
+  DEFAULT_SCALE_PERCENT,
+  DEFAULT_STACK_GAP_PERCENT,
+} from "../lib/mogrtPlanner";
 import {
   applyClientHeroDensity,
   formatCaptionTextLines,
@@ -55,6 +61,16 @@ import type {
 
 const STORAGE_KEY_UI_LANG = "darijacap.uiLanguage";
 const STORAGE_KEY_THEME = "darijacap.theme";
+// ".v2": sizes saved before captions had their real size would make them too big or too tight now.
+const STORAGE_KEY_SCALE = "darijacap.scalePercent.v2";
+const STORAGE_KEY_STACK_GAP = "darijacap.stackGapPercent.v2";
+const STORAGE_KEY_BASE_FONT = "darijacap.baseFont";
+const STORAGE_KEY_HERO_FONT = "darijacap.heroFont";
+
+function savedNumber(key: string, min: number, max: number, fallback: number): number {
+  const saved = Number(localStorage.getItem(key) ?? NaN);
+  return saved >= min && saved <= max ? saved : fallback;
+}
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<PanelTab>("setup");
@@ -147,15 +163,21 @@ export const App: React.FC = () => {
     const saved = localStorage.getItem("darijacap.layoutMode.v2");
     return saved === "alternating" ? "alternating" : "stacked";
   });
-  const [stackGapPercent, setStackGapPercent] = useState<number>(6);
-  const [scalePercent, setScalePercent] = useState<number>(() => {
-    const saved = Number(localStorage.getItem("darijacap.scalePercent"));
-    return Number.isFinite(saved) && saved >= 50 && saved <= 120 ? saved : 80;
-  });
+  const [stackGapPercent, setStackGapPercent] = useState<number>(() =>
+    savedNumber(STORAGE_KEY_STACK_GAP, 2, 18, DEFAULT_STACK_GAP_PERCENT)
+  );
+  const [scalePercent, setScalePercent] = useState<number>(() =>
+    savedNumber(STORAGE_KEY_SCALE, 50, 120, DEFAULT_SCALE_PERCENT)
+  );
   const [systemFonts, setSystemFonts] = useState<SystemFontItem[]>([]);
-  const [baseFontPostScript, setBaseFontPostScript] = useState<string>("");
-  const [heroFontPostScript, setHeroFontPostScript] =
-    useState<string>("__same__");
+  const [fontsLoading, setFontsLoading] = useState(true);
+  const [baseFontPostScript, setBaseFontPostScript] = useState<string>(
+    () => localStorage.getItem(STORAGE_KEY_BASE_FONT) ?? FONT_AUTO
+  );
+  const [heroFontPostScript, setHeroFontPostScript] = useState<string>(
+    () => localStorage.getItem(STORAGE_KEY_HERO_FONT) ?? FONT_SAME_AS_BASE
+  );
+  const [applyProgress, setApplyProgress] = useState("");
   const [isApplying, setIsApplying] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
@@ -212,11 +234,16 @@ export const App: React.FC = () => {
     }
   }, [rangeMode, syncPresets]);
 
+  const scanFonts = useCallback(async () => {
+    setFontsLoading(true);
+    const fonts = await fetchSystemFonts();
+    if (fonts.length > 0) setSystemFonts(fonts);
+    setFontsLoading(false);
+  }, []);
+
   useEffect(() => {
     refreshAll();
-    fetchSystemFonts().then((fonts) => {
-      if (fonts.length > 0) setSystemFonts(fonts);
-    });
+    scanFonts();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -441,28 +468,38 @@ export const App: React.FC = () => {
     try {
       const effectiveStartMs = Math.round(rangeStartSec * 1000);
       if (applyMode === "mogrts") {
+        // Captions are laid out for the frame of the sequence they land on.
+        const target = await fetchSequenceInfo();
+        if (!target.ok) throw new Error(target.error || "No active sequence.");
         const rawPlan = buildMogrtTimelinePlan(
           captions,
           {
             baseStyleId,
             palette,
             maxLines,
-            sequenceName: sequenceInfo.sequenceName || "Sequence",
+            sequenceName: target.sequenceName || "Sequence",
             rangeEndSec,
             layoutMode,
             stackGapPercent,
             scalePercent,
-            baseFontPostScript,
-            heroFontPostScript,
+            frameWidth: target.frameWidth,
+            frameHeight: target.frameHeight,
+            fonts: await prepareCaptionFonts(
+              systemFonts.length > 0 ? systemFonts : await fetchSystemFonts(),
+              { base: baseFontPostScript, hero: heroFontPostScript },
+              readFontFile
+            ),
           },
           presetCatalog,
           effectiveStartMs
         );
-        const mogrtPlan = materializeNativePlanMogrts(rawPlan);
-        const res = await applyMogrtPlanToTimeline(mogrtPlan);
-        if (res.colorDebug) {
-          console.info("[DarijaCap] Color Debug:", res.colorDebug);
-        }
+        const mogrtPlan = materializeNativePlanMogrts({
+          ...rawPlan,
+          ...(target.isMock ? {} : { sequenceId: target.sequenceId }),
+        });
+        const res = await applyMogrtPlanToTimeline(mogrtPlan, (done, total) =>
+          setApplyProgress(`${done}/${total}`)
+        );
         if (res.errors && res.errors.length > 0) {
           console.warn("[DarijaCap] MOGRT apply notes:", res.errors);
         }
@@ -502,11 +539,11 @@ export const App: React.FC = () => {
       );
       setStatusBanner(res.message);
     } catch (err) {
-      setStatusBanner(
-        err instanceof Error ? err.message : "Failed to apply captions."
-      );
+      const reason = (err as { message?: string } | null)?.message;
+      setStatusBanner(`Failed to apply captions. ${reason || ""}`.trim());
     } finally {
       setIsApplying(false);
+      setApplyProgress("");
     }
   };
 
@@ -579,22 +616,34 @@ export const App: React.FC = () => {
             localStorage.setItem("darijacap.layoutMode.v2", mode);
           }}
           stackGapPercent={stackGapPercent}
-          onChangeStackGapPercent={setStackGapPercent}
+          onChangeStackGapPercent={(val) => {
+            setStackGapPercent(val);
+            localStorage.setItem(STORAGE_KEY_STACK_GAP, String(val));
+          }}
           scalePercent={scalePercent}
           onChangeScalePercent={(val) => {
             setScalePercent(val);
-            localStorage.setItem("darijacap.scalePercent", String(val));
+            localStorage.setItem(STORAGE_KEY_SCALE, String(val));
           }}
           systemFonts={systemFonts}
+          fontsLoading={fontsLoading}
+          onRescanFonts={scanFonts}
           baseFontPostScript={baseFontPostScript}
-          onChangeBaseFontPostScript={setBaseFontPostScript}
+          onChangeBaseFontPostScript={(name) => {
+            setBaseFontPostScript(name);
+            localStorage.setItem(STORAGE_KEY_BASE_FONT, name);
+          }}
           heroFontPostScript={heroFontPostScript}
-          onChangeHeroFontPostScript={setHeroFontPostScript}
+          onChangeHeroFontPostScript={(name) => {
+            setHeroFontPostScript(name);
+            localStorage.setItem(STORAGE_KEY_HERO_FONT, name);
+          }}
           applyMode={applyMode}
           onChangeApplyMode={setApplyMode}
           onExportSrt={handleExportSrt}
           onApplyToTimeline={handleApplyToTimeline}
           isApplying={isApplying}
+          applyProgress={applyProgress}
           statusBanner={statusBanner}
         />
       )}

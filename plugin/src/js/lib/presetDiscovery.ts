@@ -554,6 +554,8 @@ export function scanPresetsFromDisk(
       colorPropNames,
       fontEditEnabled: ov?.fontEditEnabled ?? entry.fontEditEnabled,
       fontSizePx: entry.fontSizePx,
+      leadInMs: ov?.leadInMs,
+      hiddenMs: ov?.hiddenMs,
       tag: shortTag,
       previewWord: ov?.previewWord || shortTag.toUpperCase(),
       accentColor: ov?.accentColor || pickHeroAccentColor(entry.stem, idx),
